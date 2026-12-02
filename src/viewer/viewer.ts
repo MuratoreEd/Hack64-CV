@@ -37,8 +37,20 @@ export interface AnomalyBox {
 /** Things in the level worth finding, drawn as fixed-size screen badges. */
 /** "starAbsent": a star the level places on this spot that is not loaded
  * right now (another act, or already gone) — drawn as an outline.
- * "starFake": a troll star (collectibles.ts FakeStar) — grey, crossed out. */
-export type MarkerKind = "star" | "starAbsent" | "starFake" | "redCoin" | "secret";
+ * "starFake": a troll star (collectibles.ts FakeStar) — grey, crossed out.
+ * "box": a yellow exclamation box; "boxRed" / "boxGreen" / "boxBlue" the cap
+ * boxes; "boxAbsent" one that isn't loaded (another act, or broken). */
+export type MarkerKind =
+  | "star"
+  | "starAbsent"
+  | "starFake"
+  | "redCoin"
+  | "secret"
+  | "box"
+  | "boxRed"
+  | "boxGreen"
+  | "boxBlue"
+  | "boxAbsent";
 
 export interface ViewerOptions {
   zFlip?: boolean;
@@ -93,6 +105,11 @@ export class Viewer {
     starFake: new THREE.Group(),
     redCoin: new THREE.Group(),
     secret: new THREE.Group(),
+    box: new THREE.Group(),
+    boxRed: new THREE.Group(),
+    boxGreen: new THREE.Group(),
+    boxBlue: new THREE.Group(),
+    boxAbsent: new THREE.Group(),
   };
   private markerMaterials: Partial<Record<MarkerKind, THREE.SpriteMaterial>> = {};
   private zFlip: boolean;
@@ -875,7 +892,8 @@ export class Viewer {
         const sprite = new THREE.Sprite(material);
         sprite.position.set(p.x, p.y, p.z * zs);
         sprite.scale.setScalar(MARKER_SIZE[kind]);
-        sprite.renderOrder = 3; // over the anomaly boxes, under Mario
+        // Over the anomaly boxes, under Mario; a star box's star over its box.
+        sprite.renderOrder = kind.startsWith("box") ? 2 : 3;
         group.add(sprite);
       }
     }
@@ -1073,6 +1091,19 @@ const MARKER_SIZE: Record<MarkerKind, number> = {
   starFake: 0.032,
   redCoin: 0.026,
   secret: 0.03,
+  box: 0.028,
+  boxRed: 0.028,
+  boxGreen: 0.028,
+  boxBlue: 0.028,
+  boxAbsent: 0.026,
+};
+
+/** Fill and edge of each exclamation-box badge. */
+const BOX_BADGE: Partial<Record<MarkerKind, { fill: string; edge: string; mark: string }>> = {
+  box: { fill: "#f2c218", edge: "#5a3d00", mark: "#5a3d00" },
+  boxRed: { fill: "#d8322a", edge: "#4a0b07", mark: "#ffffff" },
+  boxGreen: { fill: "#2fa34a", edge: "#0b3a17", mark: "#ffffff" },
+  boxBlue: { fill: "#2f6fe0", edge: "#0b2152", mark: "#ffffff" },
 };
 
 /** A star, a red coin or a secret, drawn on a canvas once per kind. */
@@ -1119,6 +1150,22 @@ function markerMaterial(kind: MarkerKind): THREE.SpriteMaterial {
       g.strokeStyle = "#f3e3a1";
       g.stroke();
     }
+  } else if (kind.startsWith("box")) {
+    // An exclamation box: a rounded square with a "!". Not loaded: an outline.
+    const absent = kind === "boxAbsent";
+    const colors = BOX_BADGE[kind] ?? { fill: "rgba(20, 22, 30, 0.55)", edge: "#f3e3a1", mark: "#f3e3a1" };
+    g.beginPath();
+    g.roundRect(12, 12, 104, 104, 18);
+    g.fillStyle = colors.fill;
+    g.fill();
+    g.lineWidth = absent ? 9 : 8;
+    g.strokeStyle = colors.edge;
+    g.stroke();
+    g.font = "900 84px system-ui, Segoe UI, sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillStyle = colors.mark;
+    g.fillText("!", 64, 70);
   } else if (kind === "secret") {
     // Secrets are invisible in the game; a diamond with a question mark.
     g.beginPath();

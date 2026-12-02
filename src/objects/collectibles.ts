@@ -128,12 +128,26 @@ export interface PointObject {
   pos: Vec3;
 }
 
+/** An exclamation box and what breaking it gives. */
+export interface BoxObject {
+  slot: number;
+  pos: Vec3;
+  /** Contents id: the second behaviour-parameter byte (see BOX_CONTENTS). */
+  contents: number;
+  /** Set on a cap box that is solid even before its cap switch is pressed
+   * (a non-zero first parameter byte). */
+  alwaysSolid?: boolean;
+}
+
 export interface Collectibles {
   course: number;
   stars: StarObject[];
   redCoins: PointObject[];
   /** The invisible triggers a "secrets" star counts (touched ones are gone). */
   secrets: PointObject[];
+  /** Exclamation boxes. A broken yellow box is deleted; a cap box stays (it
+   * comes back after a while). */
+  boxes: BoxObject[];
 }
 
 /** Object.behavior (a KSEG0 pointer) → the behaviour's segmented address, or
@@ -151,6 +165,49 @@ export function boxStarId(contents: number): number | null {
   if (contents === 8) return 0;
   if (contents >= 10 && contents <= 14) return contents - 9;
   return null;
+}
+
+/** The box colours: the three cap boxes, and the ordinary yellow box. */
+export type BoxColor = "red" | "green" | "blue" | "yellow";
+
+/** What an exclamation box gives, by contents id, as the vanilla table
+ * sExclamationBoxContents has it (decomp, exclamation_box.inc.c). The game
+ * walks the table for the box's id and spawns nothing when the id isn't in
+ * it. A hack can rewrite the table; this is the vanilla one. */
+const BOX_CONTENTS: Record<number, string> = {
+  0: "Wing cap",
+  1: "Metal cap",
+  2: "Vanish cap",
+  3: "Koopa shell",
+  4: "1 coin",
+  5: "3 coins",
+  6: "10 coins",
+  7: "1-up",
+  9: "1-up (runs away)",
+  // 8 and 10..14 are stars: see boxStarId.
+};
+
+/** What a box with this contents id gives, for the list: a star is named by
+ * the caller (it knows the act names), everything else here. null = the id
+ * isn't in the vanilla table, so the box gives nothing. */
+export function boxContentsName(contents: number): string | null {
+  if (boxStarId(contents) !== null) return "Star";
+  return BOX_CONTENTS[contents] ?? null;
+}
+
+/** The box's colour: ids 0..2 make it the red, green or blue cap box
+ * (exclamation_box_act_0 sets oAnimState to the id), anything else yellow. */
+export function boxColor(contents: number): BoxColor {
+  return contents === 0 ? "red" : contents === 1 ? "green" : contents === 2 ? "blue" : "yellow";
+}
+
+/** A box's contents id and, for a cap box, whether it's solid before its
+ * switch is pressed — from the raw oBehParams. */
+function boxInfo(behParams: number): { contents: number; alwaysSolid?: boolean } {
+  const contents = (behParams >>> 16) & 0xff;
+  return boxColor(contents) !== "yellow" && behParams >>> 24 !== 0
+    ? { contents, alwaysSolid: true }
+    : { contents };
 }
 
 const STAR_SOURCE = new Map<number, StarSource>([
@@ -224,6 +281,7 @@ export function findCollectibles(msg: ObjectsMessage): Collectibles {
   const stars: StarObject[] = [];
   const redCoins: PointObject[] = [];
   const secrets: PointObject[] = [];
+  const boxes: BoxObject[] = [];
   for (const rec of msg.objects) {
     if (!Array.isArray(rec) || rec.length < 6) continue;
     const [slot, behavior, x, y, z, behParams, model, interact, gfxFlags] = rec;
@@ -233,6 +291,8 @@ export function findCollectibles(msg: ObjectsMessage): Collectibles {
     if (bhv === BHV.redCoin) redCoins.push({ slot, pos });
     else if (bhv === BHV.secret) secrets.push({ slot, pos });
     else {
+      // A star box is a box AND a star: it is in both lists.
+      if (bhv === BHV.exclamationBox) boxes.push({ slot, pos, ...boxInfo(behParams) });
       const star =
         classifyStar(bhv, behParams) ??
         (msg.starModel && model === msg.starModel
@@ -245,7 +305,8 @@ export function findCollectibles(msg: ObjectsMessage): Collectibles {
   stars.sort((a, b) => +!!a.fake - +!!b.fake || a.starId - b.starId || a.slot - b.slot);
   redCoins.sort((a, b) => a.slot - b.slot);
   secrets.sort((a, b) => a.slot - b.slot);
-  return { course: msg.course, stars, redCoins, secrets };
+  boxes.sort((a, b) => a.slot - b.slot);
+  return { course: msg.course, stars, redCoins, secrets, boxes };
 }
 
 // --- Stars the level places but the game has not loaded -----------------------
@@ -316,6 +377,59 @@ export function absentStars(
     if (p.area !== area) out.push({ ...p, reason: "area" });
     else if (!actsInclude(p.acts, act)) out.push({ ...p, reason: "act" });
     else if (!present(p)) out.push({ ...p, reason: "gone" });
+  }
+  return out;
+}
+
+// --- Boxes the level places but the game has not loaded -----------------------
+
+/** An exclamation box as the level script places it. */
+export interface PlacedBox {
+  area: number;
+  /** Act mask, as in ScriptObject. */
+  acts: number;
+  pos: Vec3;
+  contents: number;
+  alwaysSolid?: boolean;
+}
+
+export interface AbsentBox extends PlacedBox {
+  reason: AbsentReason;
+}
+
+/** The exclamation boxes among a level's placements, one entry per box (the
+ * same box placed once per act on one spot merges, act masks combined). */
+export function placedBoxes(objects: ScriptObject[]): PlacedBox[] {
+  const byKey = new Map<string, PlacedBox>();
+  for (const o of objects) {
+    if (o.behavior !== BHV.exclamationBox) continue;
+    const info = boxInfo(o.behParams);
+    const key = [o.area, o.pos.x, o.pos.y, o.pos.z, info.contents, !!info.alwaysSolid].join("|");
+    const seen = byKey.get(key);
+    if (seen) seen.acts = seen.acts === 0x1f || o.acts === 0x1f ? 0x1f : seen.acts | o.acts;
+    else byKey.set(key, { area: o.area, acts: o.acts, pos: o.pos, ...info });
+  }
+  return [...byKey.values()];
+}
+
+/** The placed boxes that are not among the live ones, each with the reason.
+ * Boxes never move, so a placed box is present when a live box with the same
+ * contents sits on its spot. A yellow box that isn't is "gone": broken. */
+export function absentBoxes(
+  placed: PlacedBox[],
+  live: BoxObject[],
+  area: number,
+  act: number,
+): AbsentBox[] {
+  const near = (a: Vec3, b: Vec3): boolean =>
+    Math.abs(a.x - b.x) <= 2 && Math.abs(a.y - b.y) <= 2 && Math.abs(a.z - b.z) <= 2;
+  const out: AbsentBox[] = [];
+  for (const p of placed) {
+    if (p.area !== area) out.push({ ...p, reason: "area" });
+    else if (!actsInclude(p.acts, act)) out.push({ ...p, reason: "act" });
+    else if (!live.some((b) => b.contents === p.contents && near(b.pos, p.pos))) {
+      out.push({ ...p, reason: "gone" });
+    }
   }
   return out;
 }

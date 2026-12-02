@@ -32,10 +32,18 @@ import { SURFACE_FLAG_DYNAMIC, SURFACE_STRUCT_SIZE } from "./collision/constants
 import { columnSpan } from "./collision/queries";
 import { buildCapture, captureFilename, downloadCapture } from "./corpus/capture";
 import {
+  absentBoxes,
   absentStars,
+  boxColor,
+  boxContentsName,
+  boxStarId,
   findCollectibles,
+  placedBoxes,
   placedStars,
+  type AbsentBox,
   type AbsentStar,
+  type BoxObject,
+  type PlacedBox,
   type FakeStar,
   type PlacedStar,
   type StarSource,
@@ -269,6 +277,7 @@ let collectiblesKey = "";
 // the parse is run again as they arrive.
 let scriptSnapshot: Uint8Array | null = null;
 let levelPlaced: PlacedStar[] = [];
+let levelBoxes: PlacedBox[] = [];
 /** Which level|geometry levelPlaced was read for: a snapshot of the level
  * just left must not be held against the objects of the one just entered. */
 let levelPlacedFor = "";
@@ -288,6 +297,7 @@ function readPlacements(): void {
     client.send({ type: "rom", offset: m.offset, length: m.length });
   }
   levelPlaced = level ? placedStars(level.objects) : [];
+  levelBoxes = level ? placedBoxes(level.objects) : [];
   debug.levelObjects = level;
   syncCollectibles();
 }
@@ -337,7 +347,7 @@ const FAKE_TITLE: Record<FakeStar, (starId: number) => string> = {
 function syncCollectibles(): void {
   const found = lastObjects
     ? findCollectibles(lastObjects)
-    : { course: 0, stars: [], redCoins: [], secrets: [] };
+    : { course: 0, stars: [], redCoins: [], secrets: [], boxes: [] };
   const starLabel = (s: { starId: number; fake?: FakeStar }): string => {
     if (s.fake === "lookalike") return "Fake star";
     if (s.fake === "badId") return `Fake star · ID ${s.starId + 1}`;
@@ -358,10 +368,16 @@ function syncCollectibles(): void {
     };
     return { starId: s.starId, fake: !!s.fake, item };
   });
-  // Stars the level places that are not loaded right now.
+  // Stars and boxes the level places that are not loaded right now.
+  const placementsCurrent =
+    !!lastObjects && !!lastState && levelPlacedFor === `${levelKey}|${geometryKey}`;
   const absent =
-    lastObjects && lastState && levelPlacedFor === `${levelKey}|${geometryKey}`
+    placementsCurrent && lastObjects && lastState
       ? absentStars(levelPlaced, found.stars, lastState.area, lastObjects.act ?? 0)
+      : [];
+  const boxesAbsent =
+    placementsCurrent && lastObjects && lastState
+      ? absentBoxes(levelBoxes, found.boxes, lastState.area, lastObjects.act ?? 0)
       : [];
   const absentRows = absent.map((s) => {
     const label = starLabel(s);
@@ -398,7 +414,8 @@ function syncCollectibles(): void {
     note: at(c.pos),
     pos: c.pos,
   }));
-  const key = JSON.stringify([worldScale, stars, redCoins, secrets]);
+  const boxes = boxRows(found.boxes, boxesAbsent, (starId) => starLabel({ starId }));
+  const key = JSON.stringify([worldScale, stars, redCoins, secrets, boxes]);
   if (key === collectiblesKey) return;
   collectiblesKey = key;
   viewer.setMarkers("star", found.stars.filter((s) => !s.fake).map((s) => toScene(s.pos)));
@@ -415,11 +432,78 @@ function syncCollectibles(): void {
   );
   viewer.setMarkers("redCoin", found.redCoins.map((c) => toScene(c.pos)));
   viewer.setMarkers("secret", found.secrets.map((c) => toScene(c.pos)));
+  for (const [kind, color] of [
+    ["box", "yellow"],
+    ["boxRed", "red"],
+    ["boxGreen", "green"],
+    ["boxBlue", "blue"],
+  ] as const) {
+    viewer.setMarkers(
+      kind,
+      found.boxes.filter((b) => boxColor(b.contents) === color).map((b) => toScene(b.pos)),
+    );
+  }
+  viewer.setMarkers(
+    "boxAbsent",
+    boxesAbsent.filter((b) => b.reason !== "area").map((b) => toScene(b.pos)),
+  );
   hud.setJumpList("star", stars);
   hud.setJumpList("redCoin", redCoins);
   hud.setJumpList("secret", secrets);
+  hud.setJumpList("box", boxes);
   debug.collectibles = found;
   debug.absentStars = absent;
+  debug.absentBoxes = boxesAbsent;
+}
+
+const BOX_COLOR_NAME = { red: "Red", green: "Green", blue: "Blue", yellow: "Yellow" } as const;
+const CAP_SWITCH_NOTE =
+  "See-through until the matching cap switch is pressed; comes back a while after it's broken";
+
+/** The ! boxes list: loaded boxes in level order, then the ones that aren't
+ * loaded (another area or act, or already broken). */
+function boxRows(
+  live: BoxObject[],
+  absent: AbsentBox[],
+  starLabel: (starId: number) => string,
+): JumpItem[] {
+  const describe = (b: { contents: number; alwaysSolid?: boolean; pos: Vec3 }) => {
+    const starId = boxStarId(b.contents);
+    const name = starId !== null ? starLabel(starId) : boxContentsName(b.contents);
+    const label = name ?? `Empty (contents ${b.contents})`;
+    const color = boxColor(b.contents);
+    const lines = [
+      label,
+      `${BOX_COLOR_NAME[color]} ! box`,
+      name === null &&
+        `Contents id ${b.contents} isn't in the game's table, so breaking it gives nothing ` +
+          `(unless this hack changed the table)`,
+      color !== "yellow" && (b.alwaysSolid ? "Solid even before the cap switch is pressed" : CAP_SWITCH_NOTE),
+      at(b.pos),
+    ];
+    return { label, lines };
+  };
+  const liveRows = live.map((b): JumpItem => {
+    const { label, lines } = describe(b);
+    return { label, note: at(b.pos), title: lines.filter(Boolean).join("\n"), pos: b.pos };
+  });
+  const absentRows = absent.map((b): JumpItem => {
+    const { label, lines } = describe(b);
+    const where =
+      b.reason === "area" ? `area ${b.area}` : b.reason === "act" ? actsLabel(b.acts) : "broken";
+    const why =
+      b.reason === "gone"
+        ? "Placed here for this act, but no longer in the level: already broken"
+        : ABSENT_TITLE[b.reason];
+    return {
+      label,
+      note: where,
+      title: [...lines.slice(0, -1), why, at(b.pos)].filter(Boolean).join("\n"),
+      pos: b.reason === "area" ? undefined : b.pos,
+      dim: true,
+    };
+  });
+  return [...liveRows, ...absentRows];
 }
 
 /** Nothing is being read any more: don't leave another level's stars up. */
@@ -642,6 +726,7 @@ function distrustSession(): void {
   romAsked.clear();
   scriptSnapshot = null;
   levelPlaced = [];
+  levelBoxes = [];
   levelPlacedFor = "";
   snapshotSeen = false;
   levelSince = Date.now();

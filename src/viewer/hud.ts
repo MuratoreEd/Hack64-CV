@@ -76,15 +76,23 @@ export interface JumpItem {
 }
 
 /** The kinds that get a HUD row (absent and fake stars are rows of the Stars
- * list). */
-export type JumpListKind = Exclude<MarkerKind, "starAbsent" | "starFake">;
+ * list; cap boxes and boxes not loaded are rows of the ! boxes list). */
+export type JumpListKind = "star" | "redCoin" | "secret" | "box";
 
 const MARKER_LABEL: Record<JumpListKind, string> = {
   star: "Stars",
   redCoin: "Red coins",
   secret: "Secrets",
+  box: "! boxes",
 };
-const MARKER_KINDS: JumpListKind[] = ["star", "redCoin", "secret"];
+const MARKER_KINDS: JumpListKind[] = ["star", "redCoin", "secret", "box"];
+/** The badges each row's checkbox shows and hides. */
+const MARKER_BADGES: Record<JumpListKind, MarkerKind[]> = {
+  star: ["star", "starAbsent", "starFake"],
+  redCoin: ["redCoin"],
+  secret: ["secret"],
+  box: ["box", "boxRed", "boxGreen", "boxBlue", "boxAbsent"],
+};
 
 export interface HudCallbacks {
   onConnect(): void;
@@ -439,11 +447,7 @@ export function createHud(
     list.className = "jump-list";
     list.style.display = "none";
     box.addEventListener("change", () => {
-      viewer.setMarkersVisible(kind, box.checked);
-      if (kind === "star") {
-        viewer.setMarkersVisible("starAbsent", box.checked);
-        viewer.setMarkersVisible("starFake", box.checked);
-      }
+      for (const badge of MARKER_BADGES[kind]) viewer.setMarkersVisible(badge, box.checked);
       syncJumpList(kind);
     });
     caret.addEventListener("click", (e) => {
