@@ -50,14 +50,31 @@ import {
 } from "./objects/collectibles";
 import { readLevelObjects } from "./objects/levelScript";
 import { readStarNames, type StarNames } from "./objects/starNames";
-import type { ObjectsMessage, Vec3 } from "./net/protocol";
-import type { JumpItem } from "./viewer/hud";
+import type { ObjectRecord, ObjectsMessage, Vec3 } from "./net/protocol";
+import type { JumpItem, RomPanelInfo } from "./viewer/hud";
+import { actsInclude } from "./objects/levelScript";
+import {
+  courseOfLevel,
+  loadRomArea,
+  openRom,
+  type RomAreaLoad,
+  type RomInfo,
+} from "./rom/romSession";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("#app container not found");
 
 const viewer = new Viewer(app);
 viewer.setSurfaces(demoScene());
+
+// ROM mode (see the end of this file): a ROM file is being browsed instead of
+// the running game. Declared up here: the HUD and the live client's handlers
+// consult it from the start.
+let romInfo: RomInfo | null = null;
+let romView: { level: number; area: number; act: number } | null = null;
+let romLoad: RomAreaLoad | null = null;
+/** The stage last browsed, to come back to from live. */
+let romResume: { level: number; area: number; act: number } | null = null;
 
 // The packaged exe carries every development tool too: while the project is in
 // development, the exe is how it actually gets used. That's the ground-truth
@@ -66,10 +83,19 @@ viewer.setSurfaces(demoScene());
 // build:release`, __DEV_TOOLS__ false) leaves both out.
 const hud = createHud(app, viewer, {
   // One button: connect, or — while connected, connecting or retrying — stop.
-  onConnect: () => (client.active ? client.disconnect() : client.connect()),
+  onConnect: () => {
+    if (romView) {
+      leaveRom(); // back to the game
+      client.connect();
+    } else if (client.active) client.disconnect();
+    else client.connect();
+  },
   onCaptureLabel: __DEV_TOOLS__ ? captureLabel : undefined,
   onJumpToMario: jumpToMario,
   onJump: (pos) => viewer.jumpTo(toScene(pos)),
+  onLoadRom: (file) => void loadRomFile(file),
+  onBrowseRom: browseRom,
+  onRomSelect: (level, area, act) => showRomStage(level, area, act),
 });
 hud.setCounts(viewer.counts);
 
@@ -224,9 +250,11 @@ function applyProfile(): void {
     return;
   }
   activeProfile = p;
-  const reparsed = p.wallThreshold !== a.wallThreshold && client.rawPool !== null;
+  const thresholdChanged = p.wallThreshold !== a.wallThreshold;
+  const reparsed = thresholdChanged && (romView !== null || client.rawPool !== null);
   client.setWallThreshold(p.wallThreshold);
-  if (!reparsed) {
+  if (thresholdChanged && romView) adoptRomPool();
+  else if (!reparsed) {
     rebuildPartition();
     runProbe();
   }
@@ -255,7 +283,10 @@ function toScene(p: Vec3): Vec3 {
 }
 
 function jumpToMario(): void {
-  if (lastState && client.active) viewer.jumpTo(toScene(lastState.pos));
+  if (romView) {
+    const start = romMarioStart();
+    if (start) viewer.jumpTo(toScene(start));
+  } else if (lastState && client.active) viewer.jumpTo(toScene(lastState.pos));
 }
 
 // --- Stars and red coins -----------------------------------------------------
@@ -369,15 +400,16 @@ function syncCollectibles(): void {
     return { starId: s.starId, fake: !!s.fake, item };
   });
   // Stars and boxes the level places that are not loaded right now.
+  const area = romView?.area ?? lastState?.area;
   const placementsCurrent =
-    !!lastObjects && !!lastState && levelPlacedFor === `${levelKey}|${geometryKey}`;
+    !!lastObjects && area !== undefined && levelPlacedFor === `${levelKey}|${geometryKey}`;
   const absent =
-    placementsCurrent && lastObjects && lastState
-      ? absentStars(levelPlaced, found.stars, lastState.area, lastObjects.act ?? 0)
+    placementsCurrent && lastObjects && area !== undefined
+      ? absentStars(levelPlaced, found.stars, area, lastObjects.act ?? 0)
       : [];
   const boxesAbsent =
-    placementsCurrent && lastObjects && lastState
-      ? absentBoxes(levelBoxes, found.boxes, lastState.area, lastObjects.act ?? 0)
+    placementsCurrent && lastObjects && area !== undefined
+      ? absentBoxes(levelBoxes, found.boxes, area, lastObjects.act ?? 0)
       : [];
   const absentRows = absent.map((s) => {
     const label = starLabel(s);
@@ -652,6 +684,7 @@ function scheduleSnapshot(delayMs: number): void {
 
 /** Ask for a snapshot if what is loaded changed since the last one. */
 function syncSnapshot(): void {
+  if (romView) return; // nothing to ask the game for
   if (levelKey === "" || geometryKey === "") return; // need a state AND a pool
   const want = `${levelKey}|${geometryKey}`;
   if (want === gfxKey) return;
@@ -731,8 +764,35 @@ function distrustSession(): void {
   snapshotSeen = false;
   levelSince = Date.now();
 }
+/** A new surface pool, from the game or from a ROM: show it, rebuild the
+ * partition, and probe it if the level geometry changed. */
+function adoptSurfaces(surfaces: Surface[]): void {
+  liveSurfaces = surfaces;
+  const geometry = staticFingerprint(surfaces);
+  const geometryChanged = geometry !== geometryKey;
+  if (geometryChanged) {
+    geometryKey = geometry;
+    levelSince = Date.now(); // the scale wait restarts with new geometry
+  }
+  // A ROM's scale is read from its code, not measured: it holds for whatever
+  // it loads.
+  if (romView) scaleVerifiedFor = scaleKey();
+  staticKey = `${geometryKey}@${activeProfile.wallThreshold}`;
+  surfaceByAddr = new Map(surfaces.map((s) => [s.address >>> 0, s]));
+  viewer.setSurfaces(surfaces, staticKey);
+  // New level geometry is a new place: frame it. (Object surfaces are not
+  // part of the fingerprint, so a platform moving never does this.)
+  if (geometryChanged || Date.now() < reframeUntil) viewer.reframe();
+  hud.setCounts(viewer.counts);
+  rebuildPartition();
+  debug.surfaces = surfaces;
+  syncSnapshot();
+  runProbe(); // no-op unless the level geometry (or scale/profile) changed
+}
+
 const client = new LiveClient(bridgeUrl, {
   onStatus: (text, connected, active) => {
+    if (romView) return; // browsing a ROM: the socket is closed and stays so
     hud.setStatus(text, connected, active);
     if (connected && !wasConnected) distrustSession();
     wasConnected = connected;
@@ -746,6 +806,7 @@ const client = new LiveClient(bridgeUrl, {
     }
   },
   onBridge: (attached, detail) => {
+    if (romView) return;
     // The exe serves the page before (and after) Project64 exists; without
     // this the HUD said "connected" over a scene that never arrived.
     if (attached) {
@@ -760,26 +821,10 @@ const client = new LiveClient(bridgeUrl, {
     wasAttached = attached;
   },
   onSurfaces: (surfaces) => {
-    liveSurfaces = surfaces;
-    const geometry = staticFingerprint(surfaces);
-    const geometryChanged = geometry !== geometryKey;
-    if (geometryChanged) {
-      geometryKey = geometry;
-      levelSince = Date.now(); // the scale wait restarts with new geometry
-    }
-    staticKey = `${geometryKey}@${activeProfile.wallThreshold}`;
-    surfaceByAddr = new Map(surfaces.map((s) => [s.address >>> 0, s]));
-    viewer.setSurfaces(surfaces, staticKey);
-    // New level geometry is a new place: frame it. (Object surfaces are not
-    // part of the fingerprint, so a platform moving never does this.)
-    if (geometryChanged || Date.now() < reframeUntil) viewer.reframe();
-    hud.setCounts(viewer.counts);
-    rebuildPartition();
-    debug.surfaces = surfaces;
-    syncSnapshot();
-    runProbe(); // no-op unless the level geometry (or scale/profile) changed
+    if (!romView) adoptSurfaces(surfaces);
   },
   onRdram: (bytes) => {
+    if (romView) return;
     // For __ivw: lets DL-level issues be probed in-page (one 8 MB snapshot,
     // replaced by the next).
     debug.rdram = bytes;
@@ -843,14 +888,17 @@ const client = new LiveClient(bridgeUrl, {
     debug.levelModel = model;
   },
   onRom: (offset, length, bytes) => {
+    if (romView) return;
     romCache.set(romKey(offset, length), bytes);
     readPlacements();
   },
   onObjects: (objects) => {
+    if (romView) return;
     lastObjects = objects;
     syncCollectibles();
   },
   onState: (state) => {
+    if (romView) return;
     lastState = state;
     hud.setCaptureReady(client.rawPool !== null);
     hud.setMarioAvailable(true);
@@ -933,3 +981,254 @@ const client = new LiveClient(bridgeUrl, {
     debug.moved = moved;
   },
 });
+
+// --- ROM mode ------------------------------------------------------------------
+// "Load ROM…" opens a ROM file (src/rom/) and shows any level, area and act of
+// it, loaded the way the game would load it, through the same pool parse,
+// partition, probe and star / ! box lists as the live game. The engine (Frame's
+// patch) and the world scale are read from the ROM's code, the star names from
+// its text. The connection to the game is closed while browsing; Connect goes
+// back to it, and "Browse this ROM" returns to the ROM at the game's stage.
+
+/** Stand-in RDRAM address of the first surface: the inspector's addresses
+ * stay unique, and don't pass for the game's. */
+const ROM_POOL_BASE = 0x80400000;
+
+async function loadRomFile(file: File): Promise<void> {
+  let info: RomInfo;
+  try {
+    info = openRom(new Uint8Array(await file.arrayBuffer()), file.name);
+  } catch (err) {
+    hud.setRomError(`Couldn't open ${file.name}: ${(err as Error).message}`);
+    return;
+  }
+  romInfo = info;
+  debug.rom = info;
+  browseRom();
+}
+
+/** Switch to the open ROM: at the stage the game is on when it's connected
+ * (and the ROM has that level), else where the last browse was, else the
+ * first course. */
+function browseRom(): void {
+  const info = romInfo;
+  if (!info || info.levels.length === 0) return;
+  const has = (level: number): boolean => info.levels.some((l) => l.level === level);
+  const live =
+    client.active && lastState && has(lastState.level)
+      ? { level: lastState.level, area: lastState.area as number | null, act: lastObjects?.act ?? 1 }
+      : null;
+  const last = romView ?? romResume;
+  const kept = last && has(last.level) ? last : null;
+  const pick = live ?? kept ?? { level: info.levels[0].level, area: null, act: 1 };
+  // Closing reports synchronously, while romView is still unset: the live
+  // collectibles and verdicts are cleared on the way out.
+  if (client.active) client.disconnect();
+  hud.setOracle(null);
+  hud.setCaptureReady(false);
+  // The engine and the scale, as the ROM's code has them.
+  sigWalls = info.signatures.walls;
+  sigThreshold = info.signatures.wallThreshold;
+  walkThreshold = null;
+  observedSelect = null;
+  selectCandidate = null;
+  selectStreak = 0;
+  worldScale = info.scale.scale;
+  starNames = info.starNames;
+  snapshotSeen = true;
+  romLoad = null; // possibly a different ROM: load the stage afresh
+  showRomStage(pick.level, pick.area, pick.act);
+}
+
+/** Show one level / area / act of the open ROM. */
+function showRomStage(level: number, area: number | null, act: number): void {
+  const info = romInfo;
+  if (!info) return;
+  const same =
+    romLoad !== null && romView !== null && romLoad.level === level && romView.area === area;
+  const load = same && romLoad ? romLoad : loadRomArea(info, level, area);
+  if (!load) {
+    hud.setRomError(`Level ${level} couldn't be loaded from this ROM`);
+    return;
+  }
+  // The act the game would be in: 1-6 on the main courses, 1 on the others
+  // (Bowser stages, cap levels, slide), 0 outside courses.
+  const course = courseOfLevel(level);
+  const actNow = course >= 1 && course <= 15 ? Math.min(Math.max(act || 1, 1), 6) : course ? 1 : 0;
+  romView = { level, area: load.area, act: actNow };
+  romLoad = load;
+  levelKey = `rom:${level}:${load.area}`;
+  if (!same) levelSince = Date.now();
+  applyProfile(); // re-parses the pool itself when the wall threshold changed
+  if (!same) adoptRomPool();
+  viewer.setModelScale(worldScale);
+  // No textured view from a ROM (yet): that needs the geo layouts walked.
+  viewer.setLevelModel(null);
+  hud.setTexturedAvailable(false);
+  hud.setSkyboxAvailable(false);
+  hud.setFogAvailable(false);
+
+  lastObjects = romObjects(load, romView);
+  levelPlaced = placedStars(load.objects);
+  levelBoxes = placedBoxes(load.objects);
+  levelPlacedFor = `${levelKey}|${geometryKey}`;
+
+  const start = romMarioStart();
+  viewer.setMarioPosition(start ? toScene(start) : null);
+  hud.setMarioAvailable(start !== null);
+  hud.setMarioLabel("Jump to Mario's start");
+  hud.setStatus(`Browsing ${info.fileName} — Connect goes back to the game`, false, false);
+  hud.setContext(level, load.area, start, worldScale, true, "mario starts at");
+  syncCollectibles();
+  syncRomPanel();
+  debug.romLoad = load;
+}
+
+/** The ROM's collision for the stage on screen, parsed under the engine in
+ * force (the wall threshold decides which surfaces are walls). */
+function adoptRomPool(): void {
+  const t = romLoad?.terrain;
+  adoptSurfaces(
+    t && t.count > 0
+      ? parseSurfacePool(t.pool, t.count, {
+          wallThreshold: activeProfile.wallThreshold,
+          baseAddress: ROM_POOL_BASE,
+        })
+      : [],
+  );
+}
+
+/** What the game would load for this area and act, as the bridge would
+ * report it: behaviours given as pointers into a segment at 0, so the
+ * collectibles code reads them back as the 0x13 addresses the script uses. */
+function romObjects(
+  load: RomAreaLoad,
+  view: { level: number; area: number; act: number },
+): ObjectsMessage {
+  const objects = load.objects
+    .filter((o) => o.area === view.area && actsInclude(o.acts, view.act))
+    .map((o, slot): ObjectRecord => [
+      slot,
+      o.behavior >>> 24 === 0x13 ? (0x80000000 | (o.behavior & 0xffffff)) >>> 0 : 0,
+      o.pos.x,
+      o.pos.y,
+      o.pos.z,
+      o.behParams,
+      o.model,
+      0,
+      0,
+    ]);
+  return {
+    type: "objects",
+    course: courseOfLevel(view.level),
+    act: view.act,
+    behaviorBase: 0,
+    starModel: 0,
+    objects,
+  };
+}
+
+/** Where Mario starts, when it's in the area on screen. */
+function romMarioStart(): Vec3 | null {
+  const m = romLoad?.marioStart;
+  return m && romView && m.area === romView.area ? m.pos : null;
+}
+
+function syncRomPanel(): void {
+  const info = romInfo;
+  if (!info) {
+    hud.setRom(null);
+    return;
+  }
+  const sig = info.signatures;
+  const engine =
+    sig.wallThreshold === 0.05 || sig.walls === "frame"
+      ? "Frame's collision patch"
+      : sig.wallThreshold !== null || sig.walls !== null
+        ? "vanilla collision"
+        : "collision engine not recognised (assumed vanilla)";
+  const title = [
+    info.fileName,
+    `collision scale ${info.scale.scale}×` +
+      (info.scale.scale === 1 ? "" : " (extended boundaries)"),
+    engine,
+    info.starNames ? "" : "star names: not found in this ROM",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const name = info.headerName.trim() || info.fileName;
+  if (!romView || !romLoad) {
+    hud.setRom({ name, title, view: null });
+    return;
+  }
+  const view = romView;
+  const course = courseOfLevel(view.level);
+  const acts =
+    course >= 1 && course <= 15
+      ? [1, 2, 3, 4, 5, 6].map((n) => {
+          const star = starNames?.actName(course, n - 1);
+          return `Act ${n}` + (star ? ` · ${star}` : "");
+        })
+      : null;
+  const levels = info.levels.map((l) => ({
+    level: l.level,
+    label: (l.course >= 1 && l.course <= 15 ? `${l.course}. ` : "") + l.label,
+  }));
+  const t = romLoad.terrain;
+  // Old ROM Manager levels hold a fixed 155 slots per area, the unused ones
+  // with no acts (never loaded): count what's really there.
+  const here = romLoad.objects.filter((o) => o.area === view.area && o.acts !== 0).length;
+  const note = [
+    `${t?.count ?? 0} surfaces · ${here} objects placed` +
+      (worldScale === 1 ? "" : ` · scale ${worldScale}×`),
+    ...romLoad.warnings,
+  ].join("\n");
+  const panel: RomPanelInfo = {
+    name,
+    title,
+    view: {
+      levels,
+      level: view.level,
+      areas: romLoad.areas.length ? romLoad.areas : [view.area],
+      area: view.area,
+      acts,
+      act: view.act,
+      note,
+    },
+  };
+  hud.setRom(panel);
+}
+
+/** Back to the game: drop everything the ROM put on screen. The ROM stays
+ * open, for "Browse this ROM". */
+function leaveRom(): void {
+  romResume = romView;
+  romView = null;
+  romLoad = null;
+  levelKey = "";
+  lastObjects = null;
+  lastState = null;
+  levelPlaced = [];
+  levelBoxes = [];
+  levelPlacedFor = "";
+  sigWalls = null;
+  sigThreshold = null;
+  walkThreshold = null;
+  observedSelect = null;
+  snapshotSeen = false;
+  starNames = null;
+  probePool.cancel();
+  probedKey = "";
+  probedGeometry = "";
+  viewer.setAnomalies([]);
+  hud.setInspector(null);
+  hud.setProbe(null);
+  hud.setProbeBusy(false);
+  adoptSurfaces([]);
+  applyProfile();
+  viewer.setMarioPosition(null);
+  hud.setMarioAvailable(false);
+  hud.setMarioLabel("Jump to Mario");
+  syncCollectibles();
+  syncRomPanel();
+}

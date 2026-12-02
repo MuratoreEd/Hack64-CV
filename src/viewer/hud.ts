@@ -103,6 +103,31 @@ export interface HudCallbacks {
   /** Save a ground-truth label at Mario's current position (corpus capture).
    * Returns what to show the user; throws are reported in the same line. */
   onCaptureLabel?(label: "wall" | "clear", note: string): Promise<string>;
+  /** A ROM file was picked to browse. */
+  onLoadRom?(file: File): void;
+  /** Browse the open ROM again (from live), at the stage the game is on. */
+  onBrowseRom?(): void;
+  /** A stage was picked in the ROM panel. `area` null = the level's default. */
+  onRomSelect?(level: number, area: number | null, act: number): void;
+}
+
+/** The ROM panel: which ROM is open and, while browsing it, the pickers. */
+export interface RomPanelInfo {
+  name: string;
+  /** Hover text for the name (file, scale, engine). */
+  title: string;
+  /** null while the viewer is live: the panel then offers to browse again. */
+  view: {
+    levels: { level: number; label: string }[];
+    level: number;
+    areas: number[];
+    area: number;
+    /** Labels for acts 1..n, or null when the level has no act to pick. */
+    acts: string[] | null;
+    act: number;
+    /** What was loaded, and anything that went wrong. */
+    note: string;
+  } | null;
 }
 
 export interface Hud {
@@ -110,12 +135,14 @@ export interface Hud {
    * stop instead of to connect. */
   setStatus(text: string, connected: boolean, active?: boolean): void;
   setCounts(counts: Record<SurfaceKind, number>): void;
+  /** `pos` null: no Mario line. `posLabel` names what `pos` is ("mario"). */
   setContext(
     level: number,
     area: number,
-    pos: { x: number; y: number; z: number },
+    pos: { x: number; y: number; z: number } | null,
     scale?: number,
     scaleVerified?: boolean,
+    posLabel?: string,
   ): void;
   /** Update the "core vs game" panel, or pass null to hide it. */
   setOracle(result: OracleResult | null): void;
@@ -142,6 +169,12 @@ export interface Hud {
   setMarioAvailable(available: boolean): void;
   /** Replace a kind's jump list. An empty list hides its row altogether. */
   setJumpList(kind: JumpListKind, items: JumpItem[]): void;
+  /** Show the ROM panel, or null to hide it. */
+  setRom(info: RomPanelInfo | null): void;
+  /** Report a ROM that couldn't be opened or loaded. */
+  setRomError(message: string): void;
+  /** Name the Mario button ("Jump to Mario", "Jump to Mario's start"). */
+  setMarioLabel(text: string): void;
 }
 
 export function createHud(
@@ -172,6 +205,92 @@ export function createHud(
   connectBtn.textContent = "Connect to Project64";
   connectBtn.addEventListener("click", () => callbacks.onConnect());
   hud.appendChild(connectBtn);
+
+  // Browse a ROM file instead of the running game: any level, area and act,
+  // straight from the cartridge image (src/rom/).
+  const romInput = document.createElement("input");
+  romInput.type = "file";
+  romInput.accept = ".z64,.n64,.v64,.bin";
+  romInput.style.display = "none";
+  romInput.addEventListener("change", () => {
+    const file = romInput.files?.[0];
+    romInput.value = ""; // the same file again must still fire "change"
+    if (file) callbacks.onLoadRom?.(file);
+  });
+  const romBtn = document.createElement("button");
+  romBtn.className = "secondary";
+  romBtn.textContent = "Load ROM…";
+  romBtn.title = "Open a .z64/.n64/.v64 file and browse its levels without the emulator";
+  romBtn.addEventListener("click", () => {
+    romInput.click();
+    romBtn.blur();
+  });
+  hud.append(romInput, romBtn);
+
+  const romPanel = document.createElement("div");
+  romPanel.className = "rom-panel";
+  romPanel.style.display = "none";
+  const romName = document.createElement("div");
+  romName.className = "rom-name";
+  const romBrowse = document.createElement("button");
+  romBrowse.textContent = "Browse this ROM";
+  romBrowse.title = "Leave the live view and show this stage from the ROM file";
+  romBrowse.addEventListener("click", () => {
+    callbacks.onBrowseRom?.();
+    romBrowse.blur();
+  });
+  const romSelect = (label: string): HTMLSelectElement => {
+    const sel = document.createElement("select");
+    sel.title = label;
+    sel.setAttribute("aria-label", label);
+    // Letters pick options here; they must not fly the camera too.
+    sel.addEventListener("keydown", (e) => e.stopPropagation());
+    return sel;
+  };
+  const levelSel = romSelect("Level");
+  const areaSel = romSelect("Area");
+  const actSel = romSelect("Act");
+  const romPickers = document.createElement("div");
+  romPickers.className = "rom-pickers";
+  const romRow = document.createElement("div");
+  romRow.className = "rom-row";
+  romRow.append(areaSel, actSel);
+  const romNote = document.createElement("div");
+  romNote.className = "hint";
+  romPickers.append(levelSel, romRow, romNote);
+  romPickers.style.display = "none";
+  romBrowse.style.display = "none";
+  const romError = document.createElement("div");
+  romError.className = "hint error";
+  romError.style.display = "none";
+  romPanel.append(romName, romBrowse, romPickers, romError);
+  hud.appendChild(romPanel);
+  const pick = (area: number | null) => {
+    callbacks.onRomSelect?.(Number(levelSel.value), area, Number(actSel.value) || 0);
+  };
+  levelSel.addEventListener("change", () => {
+    pick(null);
+    levelSel.blur();
+  });
+  areaSel.addEventListener("change", () => {
+    pick(Number(areaSel.value));
+    areaSel.blur();
+  });
+  actSel.addEventListener("change", () => {
+    pick(Number(areaSel.value));
+    actSel.blur();
+  });
+  const options = (sel: HTMLSelectElement, items: [number, string][], value: number) => {
+    sel.replaceChildren(
+      ...items.map(([v, text]) => {
+        const o = document.createElement("option");
+        o.value = String(v);
+        o.textContent = text;
+        return o;
+      }),
+    );
+    sel.value = String(value);
+  };
 
   const status = document.createElement("div");
   status.className = "status";
@@ -560,7 +679,7 @@ export function createHud(
     setCounts(counts) {
       for (const kind of ORDER) countEls[kind].textContent = String(counts[kind]);
     },
-    setContext(level, area, pos, scale, scaleVerified) {
+    setContext(level, area, pos, scale, scaleVerified, posLabel = "mario") {
       // An unmeasured scale is shown even at 1×: a scale carried over from
       // another level is exactly the silent 4× error this line exists to expose.
       const sc =
@@ -572,8 +691,10 @@ export function createHud(
               ? ""
               : ` · scale ${scale}×`;
       context.textContent =
-        `level ${level} · area ${area}${sc}\n` +
-        `mario (${pos.x.toFixed(0)}, ${pos.y.toFixed(0)}, ${pos.z.toFixed(0)})`;
+        `level ${level} · area ${area}${sc}` +
+        (pos
+          ? `\n${posLabel} (${pos.x.toFixed(0)}, ${pos.y.toFixed(0)}, ${pos.z.toFixed(0)})`
+          : "");
     },
     setOracle(result) {
       if (!result) {
@@ -743,6 +864,35 @@ export function createHud(
         }),
       );
       syncJumpList(kind);
+    },
+    setRom(info) {
+      romError.style.display = "none";
+      if (!info) {
+        romPanel.style.display = "none";
+        return;
+      }
+      romPanel.style.display = "";
+      romName.textContent = info.name;
+      romName.title = info.title;
+      const v = info.view;
+      romBrowse.style.display = v ? "none" : "";
+      romPickers.style.display = v ? "" : "none";
+      if (!v) return;
+      options(levelSel, v.levels.map((l) => [l.level, l.label]), v.level);
+      options(areaSel, v.areas.map((a) => [a, `Area ${a}`]), v.area);
+      areaSel.disabled = v.areas.length < 2;
+      options(actSel, (v.acts ?? []).map((label, i) => [i + 1, label]), v.act);
+      actSel.style.display = v.acts ? "" : "none";
+      romNote.textContent = v.note;
+      romNote.style.display = v.note ? "" : "none";
+    },
+    setRomError(message) {
+      romPanel.style.display = "";
+      romError.style.display = "";
+      romError.textContent = message;
+    },
+    setMarioLabel(text) {
+      marioBtn.textContent = text;
     },
     setCaptureReady(ready) {
       if (!callbacks.onCaptureLabel || ready === captureReady) return;

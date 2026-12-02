@@ -426,3 +426,56 @@ canvas {
 .hud .capture .hint {
   margin-top: 5px;
 }
+
+/* ROM panel: the open ROM's name, then level / area / act pickers. */
+.hud .rom-panel {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-left: 3px solid #2563eb;
+  background: rgba(37, 99, 235, 0.08);
+  border-radius: 4px;
+}
+
+.hud .rom-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #c2c6d2;
+  margin-bottom: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud .rom-panel button {
+  margin-bottom: 2px;
+}
+
+.hud .rom-panel select {
+  width: 100%;
+  margin: 2px 0;
+  padding: 3px 4px;
+  background: #2a2e3a;
+  color: #e5e7eb;
+  border: 1px solid #3a3f4e;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.hud .rom-panel select:disabled {
+  color: #6b7080;
+}
+
+.hud .rom-row {
+  display: flex;
+  gap: 4px;
+}
+
+.hud .rom-row select {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.hud .rom-panel .hint {
+  margin-top: 4px;
+  white-space: pre-line;
+}

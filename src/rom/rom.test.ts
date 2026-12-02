@@ -3,6 +3,7 @@ import { decompress, normalizeRom, romHeaderName } from "./romImage";
 import { listRomLevels, loadRomLevel, segmentBytes } from "./levelScript";
 import { findSpecialPresets, loadAreaTerrain } from "./terrain";
 import { detectCollisionScale } from "./scale";
+import { findSegment2 } from "./romSession";
 import { parseSurfacePool, SurfaceKind } from "../collision/surface";
 import { makeSurface } from "../collision/geometry";
 import type { Vec3s } from "../collision/surface";
@@ -165,6 +166,18 @@ describe("detectCollisionScale", () => {
     for (const r of [16, 17, 18, 19, 20, 21, 22, 23, 13]) w.u32(sra(r, 2));
     expect(detectCollisionScale(w.at(0x110000).done())).toEqual({ shift: 2, scale: 4, at: 0x80382ca8 });
     expect(detectCollisionScale(new Uint8Array(0x110000)).scale).toBe(1);
+  });
+});
+
+describe("findSegment2", () => {
+  it("reads the text segment's ROM range out of setup_game_memory", () => {
+    // Treasure World's call (RAM 0x80248ac0): 0x800000-0x81bb64, the low
+    // half of the end sign-extended by addiu.
+    const w = new Writer().at(0x1000 + 0x2ac0);
+    w.u32(0x3c050080, 0x3c060082, 0x24c6bb64, 0x24a50000, 0x0c09e1f6, 0x24040002);
+    expect(findSegment2(w.at(0x820000).done())).toEqual({ start: 0x800000, end: 0x81bb64 });
+    // No such call: the US address.
+    expect(findSegment2(new Uint8Array(0x200000)).start).toBe(0x108a40);
   });
 });
 
