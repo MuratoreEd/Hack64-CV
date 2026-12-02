@@ -381,11 +381,44 @@ export function createHud(
 
   // Stars and red coins: a toggle for the badges in the scene and, under it,
   // a list of them — click one and the camera goes there. Hidden until the
-  // level has any. The list follows the toggle: off means out of the way.
+  // level has any. Each list folds away behind a caret at the end of its row
+  // (collapsed until opened, remembered across launches); turning the badges
+  // off folds it too.
   const jumpRows = {} as Record<
     JumpListKind,
-    { row: HTMLLabelElement; count: HTMLSpanElement; list: HTMLDivElement; box: HTMLInputElement }
+    {
+      row: HTMLLabelElement;
+      count: HTMLSpanElement;
+      list: HTMLDivElement;
+      box: HTMLInputElement;
+      caret: HTMLButtonElement;
+    }
   >;
+  const openKey = (kind: JumpListKind) => `ivw.jumpList.${kind}.open`;
+  const isOpen = (kind: JumpListKind): boolean => {
+    try {
+      return localStorage.getItem(openKey(kind)) === "1";
+    } catch {
+      return false;
+    }
+  };
+  const saveOpen = (kind: JumpListKind, open: boolean): void => {
+    try {
+      localStorage.setItem(openKey(kind), open ? "1" : "0");
+    } catch {
+      // storage unavailable: the choice just doesn't outlive the page
+    }
+  };
+  const syncJumpList = (kind: JumpListKind): void => {
+    const { list, box, caret } = jumpRows[kind];
+    const open = isOpen(kind);
+    const has = list.childElementCount > 0;
+    caret.textContent = open ? "▾" : "▸";
+    caret.title = open ? "Hide the list" : "Show the list";
+    caret.setAttribute("aria-expanded", String(open));
+    caret.disabled = !box.checked;
+    list.style.display = box.checked && open && has ? "" : "none";
+  };
   for (const kind of MARKER_KINDS) {
     const row = document.createElement("label");
     const box = document.createElement("input");
@@ -397,7 +430,10 @@ export function createHud(
     name.textContent = MARKER_LABEL[kind];
     const count = document.createElement("span");
     count.className = "count";
-    row.append(box, swatch, name, count);
+    const caret = document.createElement("button");
+    caret.type = "button";
+    caret.className = "caret";
+    row.append(box, swatch, name, count, caret);
     row.style.display = "none";
     const list = document.createElement("div");
     list.className = "jump-list";
@@ -408,10 +444,17 @@ export function createHud(
         viewer.setMarkersVisible("starAbsent", box.checked);
         viewer.setMarkersVisible("starFake", box.checked);
       }
-      list.style.display = box.checked && list.childElementCount > 0 ? "" : "none";
+      syncJumpList(kind);
+    });
+    caret.addEventListener("click", (e) => {
+      e.preventDefault(); // it sits in the row's <label>: don't flip the checkbox
+      saveOpen(kind, !isOpen(kind));
+      syncJumpList(kind);
+      caret.blur(); // or Space (fly up) would press it again
     });
     hud.append(row, list);
-    jumpRows[kind] = { row, count, list, box };
+    jumpRows[kind] = { row, count, list, box, caret };
+    syncJumpList(kind);
   }
 
   // Ground-truth capture (corpus labelling). Only built when a capture handler
@@ -665,7 +708,7 @@ export function createHud(
       marioBtn.style.display = available ? "" : "none";
     },
     setJumpList(kind, items) {
-      const { row, count, list, box } = jumpRows[kind];
+      const { row, count, list } = jumpRows[kind];
       row.style.display = items.length > 0 ? "" : "none";
       const fakes = items.filter((i) => i.fake).length;
       count.textContent = String(items.length - fakes) + (fakes ? ` + ${fakes} fake` : "");
@@ -695,7 +738,7 @@ export function createHud(
           return b;
         }),
       );
-      list.style.display = box.checked && items.length > 0 ? "" : "none";
+      syncJumpList(kind);
     },
     setCaptureReady(ready) {
       if (!callbacks.onCaptureLabel || ready === captureReady) return;

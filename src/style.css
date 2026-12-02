@@ -73,6 +73,32 @@ canvas {
   clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
 
+/* Fold/unfold caret at the end of a star / red-coin / secret row. */
+.hud label button.caret {
+  width: auto;
+  margin: 0; /* the count before it already pushes to the right edge */
+  padding: 0 6px;
+  background: none;
+  color: #9aa0ad;
+  font-size: 12px;
+  line-height: 18px;
+  border-radius: 4px;
+}
+
+.hud label button.caret:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.hud label button.caret:disabled {
+  color: #4a4f5c;
+  cursor: default;
+}
+
+.hud label button.caret:disabled:hover {
+  background: none;
+}
+
 /* Jump lists: one compact row per star / red coin, scrolling past ~6 rows. */
 .hud .jump-list {
   max-width: 300px;
