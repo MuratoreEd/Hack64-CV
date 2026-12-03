@@ -24,12 +24,9 @@ import { sessionProbeOptions } from "./probe/config";
 import { ProbePool, defaultPoolSize } from "./probe/pool";
 import {
   deriveSkyCap,
-  objectGroups,
   probeReach,
-  spliceRegions,
   surfacesNear,
   type InvisibleWallSegment,
-  type ObjectGroup,
   type ProbeOptions,
   type ProbeRegion,
   type ProbeResult,
@@ -70,6 +67,7 @@ import {
 } from "./objects/collectibles";
 import { readLevelObjects } from "./objects/levelScript";
 import { SolidTracker } from "./objects/solidTracker";
+import { arrangeObjects, cutSegments, runColumns, type CutMemo, type ObjectArrangement, type ObjectRun } from "./probe/objectRuns";
 import { ObjectReach } from "./objects/objectReach";
 import { readStarNames, type StarNames } from "./objects/starNames";
 import type { ObjectRecord, ObjectsMessage, Vec3 } from "./net/protocol";
@@ -747,14 +745,21 @@ let objectByAddr = new Map<number, Surface>();
 let objectByIndex = new Map<number, Surface>();
 /** owner → what the inspector calls it. */
 let objectNames = new Map<number, string>();
+/** One run of the object probe (probe/objectRuns.ts): a set of objects and
+ * the patch of level only they reach. */
 interface ObjectGroupNow {
-  group: ObjectGroup;
-  /** Its surfaces (and so its region). */
+  run: ObjectRun;
+  /** Its surfaces (and so its region): what its result is cached under. */
   key: string;
   /** Which objects it is, whatever their pose. */
   owners: string;
 }
 let objectGroupsNow: ObjectGroupNow[] = [];
+/** Which objects reach which columns, as the objects stand now. */
+let objectArrangement: ObjectArrangement | null = null;
+let objectArrangementKey = "";
+/** Run results cut to their patch, last time and this time (stable picks). */
+let cutMemo: CutMemo = new Map();
 interface GroupResult {
   region: ProbeRegion;
   segments: InvisibleWallSegment[];
@@ -954,14 +959,25 @@ function syncObjectCollision(): void {
 /** Group the objects for probing, then probe what changed and show it. */
 function updateObjectGroups(): void {
   const opts = levelProbeOptions();
-  objectGroupsNow =
-    objectCollisionOn && opts && objectSurfaces.length > 0
-      ? objectGroups(objectSurfaces, probeReach(opts.wallRadius!)).map((group) => ({
-          group,
-          key: objectSurfacesKey(group.surfaces),
-          owners: group.owners.join(","),
-        }))
-      : [];
+  if (objectCollisionOn && opts && objectSurfaces.length > 0) {
+    const arrangement = arrangeObjects(objectSurfaces, probeReach(opts.wallRadius!));
+    // The same boxes as before: keep the old arrangement, so what's on screen
+    // isn't recomposed for nothing.
+    const key = JSON.stringify(arrangement.boxes);
+    if (key !== objectArrangementKey || !objectArrangement) {
+      objectArrangement = arrangement;
+      objectArrangementKey = key;
+    }
+    objectGroupsNow = objectArrangement.runs.map((run) => ({
+      run,
+      key: objectSurfacesKey(run.surfaces),
+      owners: run.owners,
+    }));
+  } else {
+    objectArrangement = null;
+    objectArrangementKey = "";
+    objectGroupsNow = [];
+  }
   for (const g of objectGroupsNow) {
     const prev = groupPrevKey.get(g.owners);
     if (prev !== undefined && prev !== g.key) {
@@ -1005,19 +1021,22 @@ function pumpObjectProbe(): void {
   const opts = levelProbeOptions();
   if (!next || !opts) return;
   const statics = staticSurfaces();
-  const regions = [next.group.region];
+  const regions = [next.run.region];
   const forKey = probedKey;
+  // The arrangement this run was asked under, to tell which of its columns
+  // it is right about when it answers.
+  const arrangement = objectArrangement!;
   groupProbedAt.set(next.owners, performance.now());
   const done = (segments: InvisibleWallSegment[]): void => {
     if (forKey !== probedKey) return;
-    const r: GroupResult = { region: next.group.region, segments };
+    const r: GroupResult = { region: next.run.region, segments };
     groupResults.set(next.key, r);
     groupCacheColumns += resultColumns(r);
     groupLatest.set(next.owners, r);
     const s = groupCacheStats.get(next.owners) ?? { moves: 0, hits: 0, probes: 0 };
     s.probes++;
     groupCacheStats.set(next.owners, s);
-    objectReach.add(next.owners, segments);
+    objectReach.add(next.owners, runColumns(arrangement, next.owners, segments));
     reachVersion++;
     // Over budget: the least recently used results go, never one in use.
     const inUse = new Set(objectGroupsNow.map((g) => g.key));
@@ -1038,7 +1057,7 @@ function pumpObjectProbe(): void {
     pumpObjectProbe();
   };
   objectProbePool.run(
-    [...surfacesNear(statics, regions, probeReach(opts.wallRadius!)), ...next.group.surfaces],
+    [...surfacesNear(statics, regions, probeReach(opts.wallRadius!)), ...next.run.surfaces],
     {
       ...opts,
       objects: true,
@@ -1058,7 +1077,7 @@ function pumpObjectProbe(): void {
 function showProbe(): void {
   const base = staticResult;
   if (!base || staticResultKey !== probedKey) return;
-  const used: GroupResult[] = [];
+  const used: { owners: string; r: GroupResult }[] = [];
   for (const g of objectGroupsNow) {
     let r = groupResults.get(g.key);
     if (r) {
@@ -1066,14 +1085,34 @@ function showProbe(): void {
       groupResults.delete(g.key);
       groupResults.set(g.key, r);
     } else r = groupLatest.get(g.owners);
-    if (r && !used.includes(r)) used.push(r);
+    if (r) used.push({ owners: g.owners, r });
   }
-  const from = [base, reachVersion, objectCollisionOn, ...used];
+  const arrangement = objectArrangement;
+  const from = [base, reachVersion, objectCollisionOn, arrangement, ...used.map((u) => u.r)];
   if (from.length === shownFrom.length && from.every((x, i) => x === shownFrom[i])) return;
   shownFrom = from;
-  const segments = used.length
-    ? spliceRegions(base.segments, used.map((r) => r.region), used.flatMap((r) => r.segments))
-    : base.segments;
+  // Every column any object reaches comes from the run of exactly the
+  // objects that reach it; a set still waiting for its first result leaves
+  // its patch to the level run until then.
+  let segments = base.segments;
+  if (arrangement && used.length) {
+    const next: CutMemo = new Map();
+    const patch = used.flatMap((u) => runColumns(arrangement, u.owners, u.r.segments, cutMemo, next));
+    const answered = new Set(used.map((u) => u.owners));
+    // spliceRegions, by signature: the level run keeps the columns no object
+    // reaches and the patches nobody has answered for yet.
+    const level = cutSegments(
+      base.segments,
+      (x, z) => {
+        const s = arrangement.signatureAt(x, z);
+        return s === "" || !answered.has(s);
+      },
+      cutMemo,
+      next,
+    );
+    cutMemo = next;
+    segments = [...level, ...patch];
+  }
   const result: ProbeResult = { ...base, segments };
   viewer.setAnomalies(segments, probedScale);
   // Where moving objects block at other points of their motion: the groups
