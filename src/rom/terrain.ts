@@ -30,9 +30,9 @@ const LOAD_OBJECTS = 0x43;
 const LOAD_ENVIRONMENT = 0x44;
 
 /** Surface types that carry a 4th value per triangle (surface_has_force). */
-const FORCE_TYPES = new Set([0x04, 0x0e, 0x24, 0x25, 0x27, 0x2c, 0x2d]);
+export const FORCE_TYPES = new Set([0x04, 0x0e, 0x24, 0x25, 0x27, 0x2c, 0x2d]);
 /** Surface types the camera ignores (surf_has_no_cam_collision). */
-const NO_CAM_TYPES = new Set([0x76, 0x77, 0x78, 0x7a]);
+export const NO_CAM_TYPES = new Set([0x76, 0x77, 0x78, 0x7a]);
 /** The widest wall cutoff any supported engine uses (Frame's patch): the
  * x-projection flag only matters on walls, so it is set wherever some profile
  * could call the surface a wall. */
@@ -140,7 +140,7 @@ export function loadAreaTerrain(
             dropped++;
             continue;
           }
-          const s = surfaceFields(bytes, verts, ia, ib, ic, shift);
+          const s = surfaceFields(vertexReader(bytes, verts), ia, ib, ic, shift);
           if (!s) continue; // degenerate: the game drops it
           out.push([type, force, flags | s.xProj, room, ...s.fields]);
           if (out.length > MAX_SURFACES) throw new Error("too many surfaces");
@@ -196,10 +196,31 @@ export function loadAreaTerrain(
     const note = `${dropped} triangle${dropped === 1 ? "" : "s"} with a vertex index past the data left out`;
     error = error ? `${error}; ${note}` : note;
   }
-  const pool = new ArrayBuffer(out.length * SURFACE_STRUCT_SIZE);
+  return { pool: encodeSurfaceRows(out), count: out.length, specials, environment, error };
+}
+
+/** Vertex `i`'s coordinate `k` (0 x, 1 y, 2 z), as the s16 the game loads. */
+export type VertexReader = (i: number, k: number) => number;
+
+/** A collision data vertex block at byte `verts`: s16 x, y, z per vertex. */
+function vertexReader(bytes: Uint8Array, verts: number): VertexReader {
+  return (i, k) => {
+    const at = verts + i * 6 + k * 2;
+    return (((bytes[at] << 8) | bytes[at + 1]) << 16) >> 16;
+  };
+}
+
+/** One surface as the loaders build it: type, force, flags, room, the
+ * read_surface_data fields (surfaceFields), then optionally the owning
+ * object pointer (struct Surface.object; absent or 0 = level geometry). */
+export type SurfaceRow = number[];
+
+/** Write surface rows as pool bytes in the game's struct Surface layout. */
+export function encodeSurfaceRows(rows: readonly SurfaceRow[]): ArrayBuffer {
+  const pool = new ArrayBuffer(rows.length * SURFACE_STRUCT_SIZE);
   const view = new DataView(pool);
   const o = SURFACE_OFFSETS;
-  out.forEach((s, i) => {
+  rows.forEach((s, i) => {
     const at = i * SURFACE_STRUCT_SIZE;
     view.setInt16(at + o.type, s[0]);
     view.setInt16(at + o.force, s[1]);
@@ -217,27 +238,25 @@ export function loadAreaTerrain(
     view.setFloat32(at + o.normalY, s[16]);
     view.setFloat32(at + o.normalZ, s[17]);
     view.setFloat32(at + o.originOffset, s[18]);
-    view.setUint32(at + o.object, 0);
+    view.setUint32(at + o.object, (s[19] ?? 0) >>> 0);
   });
-  return { pool, count: out.length, specials, environment, error };
+  return pool;
 }
 
 /** read_surface_data: the fields of one surface, or null when the triangle is
  * degenerate (the game allocates nothing for it). fields = lowerY, upperY,
- * the 9 vertex coordinates, normal x/y/z, originOffset. */
-function surfaceFields(
-  bytes: Uint8Array,
-  verts: number,
+ * the 9 vertex coordinates, normal x/y/z, originOffset. Level and object
+ * collision share it: `vertex` reads the collision data's own vertex block
+ * for the level, the transformed vertices for an object. */
+export function surfaceFields(
+  vertex: VertexReader,
   ia: number,
   ib: number,
   ic: number,
   shift: number,
 ): { fields: number[]; xProj: number } | null {
   // lh, then (extended boundaries) sra by `shift`: floor division.
-  const v = (i: number, k: number): number => {
-    const at = verts + i * 6 + k * 2;
-    return ((((bytes[at] << 8) | bytes[at + 1]) << 16) >> 16) >> shift;
-  };
+  const v = (i: number, k: number): number => vertex(i, k) >> shift;
   const x1 = v(ia, 0), y1 = v(ia, 1), z1 = v(ia, 2);
   const x2 = v(ib, 0), y2 = v(ib, 1), z2 = v(ib, 2);
   const x3 = v(ic, 0), y3 = v(ic, 1), z3 = v(ic, 2);

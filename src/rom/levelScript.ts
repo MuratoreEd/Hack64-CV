@@ -357,6 +357,12 @@ export function loadRomLevel(
             behParams: u32(bytes, pos + 16),
             behavior: u32(bytes, pos + 20),
             yaw: s16(bytes, pos + 12),
+            // level_cmd_place_object: degrees * 0x8000 / 180, in C int maths.
+            angle: [
+              Math.trunc((s16(bytes, pos + 10) * 0x8000) / 180),
+              Math.trunc((s16(bytes, pos + 12) * 0x8000) / 180),
+              Math.trunc((s16(bytes, pos + 14) * 0x8000) / 180),
+            ],
           });
         }
         break;

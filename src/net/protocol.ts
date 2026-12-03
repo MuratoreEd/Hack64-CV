@@ -61,7 +61,7 @@ export interface BridgeMessage {
 }
 
 /** One live object slot: `[slot, behavior, x, y, z, behParams, model,
- * interact, gfxFlags]`. `behavior` is the KSEG0 address of the object's
+ * interact, gfxFlags, collision?]`. `behavior` is the KSEG0 address of the object's
  * behaviour script (Object.behavior), the position is in world units,
  * `behParams` is the raw u32 (oBehParams). `model` is the graph node attached
  * to it (header.gfx.sharedChild, KSEG0; 0 = none), `gfxFlags` whether that is
@@ -70,7 +70,28 @@ export interface BridgeMessage {
  * fake star from a real one. The last three are missing from older bridges. */
 export type ObjectRecord = [
   number, number, number, number, number, number, number?, number?, number?,
+  ObjectCollisionInfo?,
 ];
+
+/** What a solid object (o->collisionData set) needs for the viewer to load
+ * its collision the way the game does, for objects far from Mario too (the
+ * game only loads it within oCollisionDistance). Exact f32 values. Missing
+ * from older bridges. */
+export interface ObjectCollisionInfo {
+  /** o->collisionData (KSEG0): the model, in RDRAM. */
+  d: number;
+  /** oPosX/Y/Z. */
+  p: [number, number, number];
+  /** oFaceAnglePitch/Yaw/Roll, as s16. */
+  a: [number, number, number];
+  /** header.gfx.scale. */
+  s: [number, number, number];
+  /** o->transform (16 f32, row-major) once the game has built it
+   * (header.gfx.throwMatrix set), else null. */
+  m: number[] | null;
+  /** oCollisionDistance: how near Mario must be for the game to load it. */
+  r: number;
+}
 
 /** The active objects in gObjectPool. The bridge stays ignorant of what any of
  * them are: the viewer picks out stars and red coins by behaviour script

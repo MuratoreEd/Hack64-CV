@@ -52,6 +52,17 @@ export function findMacroPresets(rom: Uint8Array): MacroPreset[] | null {
   return null;
 }
 
+/** convert_rotation (macro_special_objects.c): a byte angle in the engine's
+ * units, its quarter turns rounded to exact. */
+export function convertRotation(byteAngle: number): number {
+  let r = (byteAngle & 0xff) << 8;
+  if (r === 0x3f00) r = 0x4000;
+  if (r === 0x7f00) r = 0x8000;
+  if (r === 0xbf00) r = 0xc000;
+  if (r === 0xff00) r = 0;
+  return (r << 16) >> 16;
+}
+
 /** Read a macro object list as the objects it spawns. Null when the bytes
  * there aren't a macro list (an unknown preset, or no end in sight). */
 export function readMacroObjects(
@@ -84,6 +95,7 @@ export function readMacroObjects(
       behavior: p.behavior,
       // A byte angle (convert_rotation), stored halved.
       yaw: (((head >> 9) & 0x7f) << 1) * (360 / 256),
+      angle: [0, convertRotation(((head >> 9) & 0x7f) << 1), 0],
     });
   }
   return null;

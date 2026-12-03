@@ -21,7 +21,26 @@ import {
 import { detectWallThreshold, readPoolFromRdram } from "./collision/patchDetect";
 import { detectPatchSignatures } from "./collision/patchSignatures";
 import { sessionProbeOptions } from "./probe/config";
-import { ProbePool } from "./probe/pool";
+import { ProbePool, defaultPoolSize } from "./probe/pool";
+import {
+  deriveSkyCap,
+  objectGroups,
+  probeReach,
+  spliceRegions,
+  surfacesNear,
+  type InvisibleWallSegment,
+  type ObjectGroup,
+  type ProbeOptions,
+  type ProbeRegion,
+  type ProbeResult,
+} from "./probe/invisibleWalls";
+import {
+  buildObjectSurfaces,
+  computedSineTable,
+  objectSurfacesKey,
+  readSineTable,
+  type ObjectCollisionInput,
+} from "./objects/objectCollision";
 import { parseSurfacePool, staticFingerprint } from "./collision/surface";
 import type { Surface } from "./collision/surface";
 import { buildLevelModel } from "./gfx/level";
@@ -29,7 +48,7 @@ import { LiveClient } from "./net/liveClient";
 import { BRIDGE_DEFAULT_PORT } from "./net/protocol";
 import type { StateMessage } from "./net/protocol";
 import { SURFACE_FLAG_DYNAMIC, SURFACE_STRUCT_SIZE } from "./collision/constants";
-import { columnSpan } from "./collision/queries";
+import { columnSpan, worldToCollision } from "./collision/queries";
 import { buildCapture, captureFilename, downloadCapture } from "./corpus/capture";
 import {
   absentBoxes,
@@ -40,6 +59,7 @@ import {
   findCollectibles,
   placedBoxes,
   placedStars,
+  segmentedBehavior,
   type AbsentBox,
   type AbsentStar,
   type BoxObject,
@@ -58,6 +78,7 @@ import {
   loadRomArea,
   openRom,
   buildRomAreaModel,
+  romObjectCollision,
   type RomAreaLoad,
   type RomInfo,
 } from "./rom/romSession";
@@ -99,6 +120,10 @@ const hud = createHud(app, viewer, {
   onLoadRom: (file) => void loadRomFile(file),
   onBrowseRom: browseRom,
   onRomSelect: (level, area, act) => showRomStage(level, area, act),
+  onObjectCollision: (on) => {
+    objectCollisionOn = on;
+    updateObjectGroups();
+  },
 });
 hud.setCounts(viewer.counts);
 
@@ -116,15 +141,18 @@ window.addEventListener("keydown", (e) => {
 // main.ts holds the pool + world scale) and drives the inspector panel. The
 // box is the clicked cells' own data; the segment is the run they belong to.
 viewer.onAnomalyPick = (seg, box) => {
+  pickedSegment = seg;
   if (!seg) {
     hud.setInspector(null);
     return;
   }
   const s = probedScale;
   const blocker = seg.blockerAddr
-    ? surfaceByAddr.get(seg.blockerAddr >>> 0)
+    ? surfaceByAddr.get(seg.blockerAddr >>> 0) ?? objectByAddr.get(seg.blockerAddr >>> 0)
     : undefined;
-  const source = probedSurfaces.get(seg.sourceIndex);
+  const source = probedSurfaces.get(seg.sourceIndex) ?? objectByIndex.get(seg.sourceIndex);
+  const objectName = (x: Surface | undefined): string | null =>
+    x && x.flags & SURFACE_FLAG_DYNAMIC ? objectNames.get(x.object >>> 0) ?? "an object" : null;
   hud.setInspector({
     kind: seg.kind,
     cells: box
@@ -145,6 +173,8 @@ viewer.onAnomalyPick = (seg, box) => {
     blockerKind: blocker?.kind ?? null,
     sourceAddr: source?.address ?? 0,
     sourceKind: source?.kind ?? null,
+    blockerObject: objectName(blocker),
+    sourceObject: objectName(source),
   });
 };
 
@@ -610,6 +640,8 @@ function runProbe(): void {
     probePool.cancel();
     probedGeometry = staticKey;
     probedKey = "";
+    staticResult = null;
+    pumpObjectProbe(); // drops the old level's object results
     viewer.setAnomalies([]);
     hud.setInspector(null);
     hud.setProbe(null);
@@ -646,30 +678,26 @@ function runProbe(): void {
     return;
   }
   probedKey = key;
-  // The probe only ever looks at level geometry; don't clone the objects.
-  const statics = liveSurfaces.filter((s) => (s.flags & SURFACE_FLAG_DYNAMIC) === 0);
+  // The level probe looks at level geometry only (objects are probed around
+  // themselves, below); don't clone the objects.
+  const statics = staticSurfaces();
   const context = {
     surfaces: new Map(statics.map((s) => [s.index, s])),
     scale: worldScale,
   };
   hud.setProbeBusy(true);
+  pumpObjectProbe(); // object results of the previous key are void
   probePool.run(
     statics,
-    sessionProbeOptions({
-      worldScale,
-      select: p.select,
-      ceilSelect: p.ceilSelect,
-      walls: p.walls,
-      boundary: partition.boundary,
-    }),
+    levelProbeOptions()!,
     (result) => {
       hud.setProbeBusy(false);
       probedSurfaces = context.surfaces;
       probedScale = context.scale;
-      viewer.setAnomalies(result.segments, context.scale);
-      hud.setInspector(null); // the old pick no longer exists
-      hud.setProbe(result);
-      debug.probe = result;
+      staticResult = result;
+      staticResultKey = key;
+      shownFrom = [];
+      showProbe();
     },
     (message) => {
       // probedKey stays: the same inputs would fail the same way, so only a
@@ -678,6 +706,304 @@ function runProbe(): void {
       hud.setProbeError(message);
     },
   );
+}
+
+function staticSurfaces(): Surface[] {
+  return liveSurfaces.filter((s) => (s.flags & SURFACE_FLAG_DYNAMIC) === 0);
+}
+
+/** How this session probes: the engine and scale in force. */
+function levelProbeOptions(): ProbeOptions | null {
+  if (!partition) return null;
+  const p = activeProfile;
+  return sessionProbeOptions({
+    worldScale,
+    select: p.select,
+    ceilSelect: p.ceilSelect,
+    walls: p.walls,
+    boundary: partition.boundary,
+  });
+}
+
+// --- Object collision ----------------------------------------------------------
+// Solid objects (boxes, platforms, a hack's custom scenery) add surfaces to the
+// pool, and those can wall Mario in where no level geometry does. Every solid
+// object's collision is built the way the game builds it
+// (objects/objectCollision.ts): live, from each object's own pose and matrix,
+// for objects far from Mario too (the game only loads those near him); from a
+// ROM, where the level places them. It is drawn, and probed — not inside the
+// level probe, which every moving platform would restart, but region by
+// region around groups of nearby objects, spliced into the level result
+// (exact: see spliceRegions). A group is re-probed only when its own surfaces
+// change, so a moving platform re-probes the ground around itself and nothing
+// else, on a pool of its own that never holds up the level probe.
+let objectCollisionOn = true;
+let objectSurfaces: Surface[] = [];
+let objectSurfacesShown = "";
+let objectByAddr = new Map<number, Surface>();
+let objectByIndex = new Map<number, Surface>();
+/** owner → what the inspector calls it. */
+let objectNames = new Map<number, string>();
+interface ObjectGroupNow {
+  group: ObjectGroup;
+  /** Its surfaces (and so its region). */
+  key: string;
+  /** Which objects it is, whatever their pose. */
+  owners: string;
+}
+let objectGroupsNow: ObjectGroupNow[] = [];
+interface GroupResult {
+  region: ProbeRegion;
+  segments: InvisibleWallSegment[];
+}
+/** Results of the current level probe's key, by group key… */
+const groupResults = new Map<string, GroupResult>();
+/** …and the latest for each set of objects, which stands in while a group
+ * that moved is re-probed. */
+const groupLatest = new Map<string, GroupResult>();
+let groupsFor = "";
+let staticResult: ProbeResult | null = null;
+let staticResultKey = "";
+/** What the overlay on screen was composed from. */
+let shownFrom: unknown[] = [];
+let pickedSegment: InvisibleWallSegment | null = null;
+let sineCache: { from: Uint8Array; table: Float32Array } | null = null;
+const objectProbePool = new ProbePool(
+  () => new Worker(new URL("./probe/worker.ts", import.meta.url), { type: "module" }),
+  Math.min(2, defaultPoolSize()),
+);
+
+/** The game's sine table (what it builds object matrices with), from RAM. */
+function sineTable(ram: Uint8Array | null): Float32Array {
+  if (ram && sineCache?.from === ram) return sineCache.table;
+  const table = (ram && readSineTable(ram)) ?? computedSineTable();
+  if (ram) sineCache = { from: ram, table };
+  return table;
+}
+
+const OBJECT_POOL = 0x8033d488;
+const OBJECT_SIZE = 0x260;
+
+interface SolidObjects {
+  inputs: ObjectCollisionInput[];
+  names: Map<number, string>;
+  /** Objects whose collision data couldn't be found. */
+  unreadable: number;
+  ram: Uint8Array;
+}
+
+const hex = (v: number): string => (v >>> 0).toString(16).padStart(8, "0");
+const where = (x: number, y: number, z: number): string =>
+  `(${Math.round(x)}, ${Math.round(y)}, ${Math.round(z)})`;
+
+/** The live game's solid objects. Their collision data is read from the
+ * snapshot of this level (null until there is one). */
+function liveSolidObjects(): SolidObjects | null {
+  const msg = lastObjects;
+  const ram = scriptSnapshot;
+  if (!msg || !ram || levelKey === "" || levelPlacedFor !== `${levelKey}|${geometryKey}`) {
+    return null;
+  }
+  // Within its collision distance the game has loaded an object's surfaces —
+  // unless it isn't solid right now (behaviours that load their collision
+  // only in some states). The pool says which; a pool with no object surfaces
+  // at all says nothing (a bridge that leaves them out).
+  const inPool = new Set<number>();
+  for (const s of liveSurfaces) if (s.flags & SURFACE_FLAG_DYNAMIC) inPool.add(s.object >>> 0);
+  const mario = lastState?.pos ?? null;
+  const inputs: ObjectCollisionInput[] = [];
+  const names = new Map<number, string>();
+  let unreadable = 0;
+  for (const rec of msg.objects) {
+    const c = rec[9];
+    if (!c) continue;
+    const owner = (OBJECT_POOL + rec[0] * OBJECT_SIZE) >>> 0;
+    if (mario && inPool.size > 0 && !inPool.has(owner)) {
+      const d = Math.hypot(c.p[0] - mario.x, c.p[1] - mario.y, c.p[2] - mario.z);
+      if (d < 0.9 * c.r) continue;
+    }
+    const at = c.d >>> 24 === 0x80 ? c.d & 0x1fffffff : -1;
+    if (at < 0 || at + 4 > ram.length || ram[at] !== 0 || ram[at + 1] !== 0x40) {
+      unreadable++;
+      continue;
+    }
+    inputs.push({
+      owner,
+      slot: rec[0],
+      bytes: ram,
+      at,
+      pose: { pos: c.p, angle: c.a, scale: c.s, matrix: c.m },
+    });
+    const bhv = segmentedBehavior(rec[1], msg.behaviorBase);
+    names.set(owner, `object ${hex(bhv || rec[1])} at ${where(c.p[0], c.p[1], c.p[2])}`);
+  }
+  return { inputs, names, unreadable, ram };
+}
+
+/** The ROM's solid objects in the area and act on screen, where the level
+ * places them (dropped to the floor below when their behaviour says so). */
+function romSolidObjects(): SolidObjects | null {
+  const info = romInfo;
+  if (!info || !romLoad || !romView) return null;
+  const solid = romObjectCollision(info, romLoad, romView.act);
+  const inputs: ObjectCollisionInput[] = [];
+  const names = new Map<number, string>();
+  solid.objects.forEach((o, i) => {
+    let y = o.pos.y;
+    if (o.dropToFloor && partition) {
+      // DROP_TO_FLOOR: find_floor_height(x, y + 200, z); none = FLOOR_LOWER_LIMIT.
+      const s = worldScale;
+      const hit = partition.findFloor(
+        worldToCollision(o.pos.x, s),
+        worldToCollision(o.pos.y + 200, s),
+        worldToCollision(o.pos.z, s),
+      );
+      y = hit.surface ? hit.height * s : -11000;
+    }
+    inputs.push({
+      owner: o.owner,
+      slot: i,
+      bytes: o.bytes,
+      at: o.at,
+      pose: { pos: [o.pos.x, y, o.pos.z], angle: o.angle, scale: [o.scale, o.scale, o.scale] },
+    });
+    names.set(o.owner, `object ${hex(o.behavior)} at ${where(o.pos.x, y, o.pos.z)}`);
+  });
+  return { inputs, names, unreadable: solid.unreadable, ram: info.ram };
+}
+
+/** Rebuild the solid objects' surfaces, and what depends on them. */
+function syncObjectCollision(): void {
+  const solid = romView ? romSolidObjects() : liveSolidObjects();
+  if (!solid || (!romView && solid.inputs.length === 0)) {
+    // Nothing to build from (yet): the live view shows the pool's own.
+    objectSurfaces = [];
+    objectByAddr = new Map();
+    objectByIndex = new Map();
+    if (objectSurfacesShown !== "pool") {
+      objectSurfacesShown = "pool";
+      viewer.setObjectSurfaces(null);
+    }
+    hud.setObjectCollision(null);
+  } else {
+    const built = buildObjectSurfaces(solid.inputs, sineTable(solid.ram), {
+      shift: Math.round(Math.log2(worldScale)),
+      wallThreshold: activeProfile.wallThreshold,
+    });
+    objectSurfaces = built.surfaces;
+    objectNames = solid.names;
+    objectByAddr = new Map(built.surfaces.map((s) => [s.address >>> 0, s]));
+    objectByIndex = new Map(built.surfaces.map((s) => [s.index, s]));
+    const key = objectSurfacesKey(built.surfaces);
+    if (key !== objectSurfacesShown) {
+      objectSurfacesShown = key;
+      viewer.setObjectSurfaces(built.surfaces);
+    }
+    const n = solid.inputs.length;
+    const title = [
+      `${n} solid object${n === 1 ? "" : "s"}, ${built.surfaces.length} surfaces: their ` +
+        "collision is drawn and included in the probe",
+      solid.unreadable
+        ? `${solid.unreadable} more whose collision data couldn't be found`
+        : "",
+      ...[...built.errors].map(([owner, e]) => `${solid.names.get(owner) ?? hex(owner)}: ${e}`),
+    ]
+      .filter(Boolean)
+      .join("\n");
+    hud.setObjectCollision(n, title);
+  }
+  debug.objectSurfaces = objectSurfaces;
+  updateObjectGroups();
+}
+
+/** Group the objects for probing, then probe what changed and show it. */
+function updateObjectGroups(): void {
+  const opts = levelProbeOptions();
+  objectGroupsNow =
+    objectCollisionOn && opts && objectSurfaces.length > 0
+      ? objectGroups(objectSurfaces, probeReach(opts.wallRadius!)).map((group) => ({
+          group,
+          key: objectSurfacesKey(group.surfaces),
+          owners: group.owners.join(","),
+        }))
+      : [];
+  debug.objectGroups = objectGroupsNow;
+  pumpObjectProbe();
+  showProbe();
+}
+
+/** Probe the next group with no result for the current level probe, unless
+ * one is in flight already (its result comes back here). */
+function pumpObjectProbe(): void {
+  if (groupsFor !== probedKey) {
+    // Another level, engine or scale: every object result is void.
+    objectProbePool.cancel();
+    groupResults.clear();
+    groupLatest.clear();
+    groupsFor = probedKey;
+  }
+  if (probedKey === "" || objectProbePool.busy) return;
+  const next = objectGroupsNow.find((g) => !groupResults.has(g.key));
+  const opts = levelProbeOptions();
+  if (!next || !opts) return;
+  const statics = staticSurfaces();
+  const regions = [next.group.region];
+  const forKey = probedKey;
+  const done = (segments: InvisibleWallSegment[]): void => {
+    if (forKey !== probedKey) return;
+    const r: GroupResult = { region: next.group.region, segments };
+    groupResults.set(next.key, r);
+    groupLatest.set(next.owners, r);
+    // Keep only what the objects on screen can still use.
+    const keys = new Set(objectGroupsNow.map((g) => g.key));
+    const owners = new Set(objectGroupsNow.map((g) => g.owners));
+    for (const k of groupResults.keys()) if (!keys.has(k)) groupResults.delete(k);
+    for (const k of groupLatest.keys()) if (!owners.has(k)) groupLatest.delete(k);
+    showProbe();
+    pumpObjectProbe();
+  };
+  objectProbePool.run(
+    [...surfacesNear(statics, regions, probeReach(opts.wallRadius!)), ...next.group.surfaces],
+    {
+      ...opts,
+      objects: true,
+      regions,
+      // What the level run caps open columns at, so the two agree.
+      skyCap: deriveSkyCap(statics, opts.marioHeight),
+    },
+    (result) => done(result.segments),
+    (message) => {
+      console.warn("object probe failed:", message);
+      done([]);
+    },
+  );
+}
+
+/** The level probe's result with the object groups' spliced in. */
+function showProbe(): void {
+  const base = staticResult;
+  if (!base || staticResultKey !== probedKey) return;
+  const used: GroupResult[] = [];
+  for (const g of objectGroupsNow) {
+    const r = groupResults.get(g.key) ?? groupLatest.get(g.owners);
+    if (r && !used.includes(r)) used.push(r);
+  }
+  const from = [base, ...used];
+  if (from.length === shownFrom.length && from.every((x, i) => x === shownFrom[i])) return;
+  shownFrom = from;
+  const segments = used.length
+    ? spliceRegions(base.segments, used.map((r) => r.region), used.flatMap((r) => r.segments))
+    : base.segments;
+  const result: ProbeResult = { ...base, segments };
+  viewer.setAnomalies(segments, probedScale);
+  // A pick that is still on screen stays picked (objects re-probe often).
+  if (pickedSegment && segments.includes(pickedSegment)) viewer.highlightSegment(pickedSegment);
+  else {
+    pickedSegment = null;
+    hud.setInspector(null);
+  }
+  hud.setProbe(result);
+  debug.probe = result;
 }
 
 // --- Textured level ----------------------------------------------------------
@@ -815,6 +1141,7 @@ function adoptSurfaces(surfaces: Surface[]): void {
   debug.surfaces = surfaces;
   syncSnapshot();
   runProbe(); // no-op unless the level geometry (or scale/profile) changed
+  syncObjectCollision(); // object surfaces moved, or what they stand on changed
 }
 
 const client = new LiveClient(bridgeUrl, {
@@ -900,6 +1227,7 @@ const client = new LiveClient(bridgeUrl, {
     snapshotSeen = true;
     applyProfile();
     runProbe(); // a probe held for the engine verdict can go now
+    syncObjectCollision(); // the objects' collision data is in this snapshot
 
     // The display lists are whatever the hack put in RAM; a parse that trips
     // over garbage must not take the rest of this handler (or the socket's
@@ -926,6 +1254,7 @@ const client = new LiveClient(bridgeUrl, {
     if (romView) return;
     lastObjects = objects;
     syncCollectibles();
+    syncObjectCollision();
   },
   onState: (state) => {
     if (romView) return;
@@ -955,6 +1284,7 @@ const client = new LiveClient(bridgeUrl, {
         scaleVerifiedFor = scaleKey();
         scaleCandidate = null;
         rebuildPartition(); // Frame's edge margin is 1/scale
+        syncObjectCollision(); // object vertices are scaled too
       }
     }
     viewer.setModelScale(worldScale);
@@ -1125,6 +1455,7 @@ function showRomStage(level: number, area: number | null, act: number): void {
   hud.setStatus(`Browsing ${info.fileName} — Connect goes back to the game`, false, false);
   hud.setContext(level, load.area, start, worldScale, true, "mario starts at");
   syncCollectibles();
+  syncObjectCollision(); // the act decides which objects are there
   syncRomPanel();
   debug.romLoad = load;
 }

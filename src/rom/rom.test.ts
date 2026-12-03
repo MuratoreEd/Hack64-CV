@@ -210,7 +210,7 @@ function miniRom(): Uint8Array {
     .u8(0x17, 0x0c, 0, 0x0e).u32(DATA, DATA + 0x100)
     .u8(0x22, 0x08, 0, 0x55).u32(0x0e000080) // model 0x55
     .u8(0x1f, 0x08, 1, 0).u32(0x0e000000) // AREA 1
-    .u8(0x24, 0x18, 0x1f, 0x55).u16(100, 200, 300, 0, 0, 0).u32(0x00080000, 0x13002250)
+    .u8(0x24, 0x18, 0x1f, 0x55).u16(100, 200, 300, -45, 90, 0).u32(0x00080000, 0x13002250)
     .u8(0x2e, 0x08, 0, 0).u32(0x0e000040)
     .u8(0x20, 0x04, 0, 0) // END_AREA
     .u8(0x1f, 0x08, 2, 0).u32(0x0e000000)
@@ -233,8 +233,8 @@ describe("level script from ROM", () => {
     expect(L.warnings).toEqual([]);
     expect(L.areas.map((a) => [a.index, a.terrain])).toEqual([[1, 0x0e000040], [2, null]]);
     expect(L.objects).toEqual([
-      { area: 1, acts: 0x1f, model: 0x55, pos: { x: 100, y: 200, z: 300 }, behParams: 0x00080000, behavior: 0x13002250, yaw: 0 },
-      { area: 2, acts: 0x04, model: 0, pos: { x: -5, y: 0, z: 5 }, behParams: 0, behavior: 0x13003eac, yaw: 0 },
+      { area: 1, acts: 0x1f, model: 0x55, pos: { x: 100, y: 200, z: 300 }, behParams: 0x00080000, behavior: 0x13002250, yaw: 90, angle: [-0x2000, 0x4000, 0] },
+      { area: 2, acts: 0x04, model: 0, pos: { x: -5, y: 0, z: 5 }, behParams: 0, behavior: 0x13003eac, yaw: 0, angle: [0, 0, 0] },
     ]);
     expect(L.models.get(0x55)).toEqual({ geo: 0x0e000080 });
     expect(L.marioStart).toEqual({ area: 1, yaw: 90, pos: { x: 1, y: 2, z: 3 } });

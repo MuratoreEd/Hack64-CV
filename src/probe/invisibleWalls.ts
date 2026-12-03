@@ -171,6 +171,212 @@ export interface ProbeOptions {
    * segments (never merged) plus `segmentOrder`; combineShards reassembles
    * them into the unsharded result. */
   shard?: { index: number; count: number };
+  /** Probe object collision too: dynamic surfaces stay in the partition (the
+   * game's queries see them, dynamic and static lists merged its way) and
+   * their floor and ceiling edges are marched like the level's. Default
+   * false: the probe world is level geometry only. */
+  objects?: boolean;
+  /** Only march, and only report columns, inside these XZ boxes (collision
+   * units, inclusive). A column's verdict depends only on geometry within a
+   * few push radii of it, so a box drawn that far around the objects that
+   * changed can be re-probed on its own and spliced into a whole-level run
+   * (see spliceRegions): the cells inside come out exactly as a whole-level
+   * run with the objects would have them. */
+  regions?: ProbeRegion[];
+  /** Where an open column's region ends (see skyCap below). Default: derived
+   * from the level surfaces given; a regional run over a subset of the level
+   * passes the whole level's so the two runs agree. */
+  skyCap?: number;
+}
+
+/** An XZ box of integer columns, collision units, bounds inclusive. */
+export interface ProbeRegion {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export const inRegion = (r: ProbeRegion, x: number, z: number): boolean =>
+  x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ;
+
+/**
+ * How far from a column the geometry deciding its verdict can be, collision
+ * units: the step target moves by up to two wall pushes (ground: 24 then 50;
+ * air: 50 and 50, scaled), the walls a push finds reach one more radius past
+ * the point (a 45° wall's projected test reaches ~1.42r: covered by the
+ * slack), plus the probe's own short offsets (candidate cells ≤ 3 from the
+ * edge, the crack test's 6). A region grown by this around some objects
+ * holds every cell they can change, and level geometry within it of a
+ * region is all a regional run needs.
+ */
+export function probeReach(wallRadius: number): number {
+  return 3 * wallRadius + 16;
+}
+
+/** One region per object (owner) — its surfaces' XZ extent grown by
+ * `margin` — with overlapping regions fused into their bounding box. */
+export function regionsAround(surfaces: readonly Surface[], margin: number): ProbeRegion[] {
+  return objectGroups(surfaces, margin).map((g) => g.region);
+}
+
+/** Objects whose regions (see regionsAround) fuse, with their surfaces.
+ * Groups are independent: no object of one is within `margin` of another's
+ * region, so each can be probed on its own and the results spliced
+ * together, exactly as one run over all of them. */
+export interface ObjectGroup {
+  region: ProbeRegion;
+  /** Owners, ascending. */
+  owners: number[];
+  /** Their surfaces, in list order. */
+  surfaces: Surface[];
+}
+
+export function objectGroups(surfaces: readonly Surface[], margin: number): ObjectGroup[] {
+  const byOwner = new Map<number, ProbeRegion>();
+  for (const s of surfaces) {
+    const v = s.vertices;
+    let r = byOwner.get(s.object);
+    if (!r) {
+      r = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+      byOwner.set(s.object, r);
+    }
+    for (const p of v) {
+      if (p[0] < r.minX) r.minX = p[0];
+      if (p[0] > r.maxX) r.maxX = p[0];
+      if (p[2] < r.minZ) r.minZ = p[2];
+      if (p[2] > r.maxZ) r.maxZ = p[2];
+    }
+  }
+  let out = [...byOwner].map(([owner, r]) => ({
+    region: {
+      minX: Math.floor(r.minX - margin),
+      maxX: Math.ceil(r.maxX + margin),
+      minZ: Math.floor(r.minZ - margin),
+      maxZ: Math.ceil(r.maxZ + margin),
+    },
+    owners: [owner],
+  }));
+  // Fuse overlaps to a fixpoint: fewer, larger boxes. Any box is a valid
+  // region (a regional run is exact inside whatever it is given), so growing
+  // one only costs probing time.
+  for (let changed = true; changed; ) {
+    changed = false;
+    const next: typeof out = [];
+    for (const g of out) {
+      const r = g.region;
+      const hit = next.find(
+        ({ region: q }) =>
+          q.minX <= r.maxX && r.minX <= q.maxX && q.minZ <= r.maxZ && r.minZ <= q.maxZ,
+      );
+      if (hit) {
+        const q = hit.region;
+        q.minX = Math.min(q.minX, r.minX);
+        q.maxX = Math.max(q.maxX, r.maxX);
+        q.minZ = Math.min(q.minZ, r.minZ);
+        q.maxZ = Math.max(q.maxZ, r.maxZ);
+        hit.owners.push(...g.owners);
+        changed = true;
+      } else next.push({ region: { ...r }, owners: [...g.owners] });
+    }
+    out = next;
+  }
+  const groupOf = new Map<number, number>();
+  out.forEach((g, i) => g.owners.forEach((o) => groupOf.set(o, i)));
+  const groups: ObjectGroup[] = out.map((g) => ({
+    region: g.region,
+    owners: g.owners.sort((a, b) => a - b),
+    surfaces: [],
+  }));
+  for (const s of surfaces) groups[groupOf.get(s.object)!].surfaces.push(s);
+  return groups;
+}
+
+/** The surfaces whose XZ extent comes within `margin` of any region, in
+ * their original order (the partition's list order, and so every query's
+ * answer, depends on it). */
+export function surfacesNear(
+  surfaces: readonly Surface[],
+  regions: readonly ProbeRegion[],
+  margin: number,
+): Surface[] {
+  return surfaces.filter((s) => {
+    const v = s.vertices;
+    const x0 = Math.min(v[0][0], v[1][0], v[2][0]);
+    const x1 = Math.max(v[0][0], v[1][0], v[2][0]);
+    const z0 = Math.min(v[0][2], v[1][2], v[2][2]);
+    const z1 = Math.max(v[0][2], v[1][2], v[2][2]);
+    for (const r of regions) {
+      if (x1 >= r.minX - margin && x0 <= r.maxX + margin && z1 >= r.minZ - margin && z0 <= r.maxZ + margin) {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
+/** The sky cap a whole-level run over `surfaces` uses (see ProbeOptions.skyCap). */
+export function deriveSkyCap(surfaces: readonly Surface[], marioHeight = 160): number {
+  const levelBounds = deriveLevelBounds(
+    surfaces.filter((s) => (s.flags & SURFACE_FLAG_DYNAMIC) === 0),
+  );
+  return Number.isFinite(levelBounds.maxY)
+    ? levelBounds.maxY + Math.max((levelBounds.maxY - levelBounds.minY) * 0.05, marioHeight)
+    : marioHeight;
+}
+
+/**
+ * Splice a regional run into a whole-level one: the whole-level run's cells
+ * inside any region are dropped (segments left empty go too, the rest get
+ * their extents recomputed from the cells they keep), and the regional run's
+ * segments are added.
+ */
+export function spliceRegions(
+  base: readonly InvisibleWallSegment[],
+  regions: readonly ProbeRegion[],
+  patch: readonly InvisibleWallSegment[],
+): InvisibleWallSegment[] {
+  if (regions.length === 0) return [...base, ...patch];
+  const inside = (x: number, z: number): boolean => {
+    for (const r of regions) if (inRegion(r, x, z)) return true;
+    return false;
+  };
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const r of regions) {
+    minX = Math.min(minX, r.minX);
+    maxX = Math.max(maxX, r.maxX);
+    minZ = Math.min(minZ, r.minZ);
+    maxZ = Math.max(maxZ, r.maxZ);
+  }
+  const out: InvisibleWallSegment[] = [];
+  for (const seg of base) {
+    // Cheap reject: a segment wholly outside every region's hull stays as is.
+    let touches = false;
+    for (const c of seg.columns) {
+      if (c.x >= minX && c.x <= maxX && c.z >= minZ && c.z <= maxZ) {
+        touches = true;
+        break;
+      }
+    }
+    if (!touches) {
+      out.push(seg);
+      continue;
+    }
+    const kept = seg.columns.filter((c) => !inside(c.x, c.z));
+    if (kept.length === seg.columns.length) {
+      out.push(seg);
+      continue;
+    }
+    if (kept.length === 0) continue;
+    out.push({
+      ...seg,
+      yLow: Math.min(...kept.map((c) => c.yLow)),
+      yHigh: Math.max(...kept.map((c) => c.yHigh)),
+      columns: kept,
+    });
+  }
+  for (const seg of patch) out.push(seg);
+  return out;
 }
 
 export interface ProbeResult {
@@ -180,7 +386,7 @@ export interface ProbeResult {
   samplesProbed: number;
   elapsedMs: number;
   /** Sharded runs only: for each raw segment, the position of its source
-   * surface in the static surface list — what combineShards sorts on to
+   * surface in the marched surface list — what combineShards sorts on to
    * restore the order one unsharded run emits them in. */
   segmentOrder?: number[];
   /** How many workers shared the march (set by the worker pool). */
@@ -393,6 +599,41 @@ const now = (): number =>
 /** The air pass tests this far above the marched ceiling's top vertex. */
 const AIR_TEST_LIFT = 2;
 
+const EMPTY_WALLS: readonly Surface[] = [];
+
+interface ObjectSolid {
+  minX: number; maxX: number; minZ: number; maxZ: number;
+  surfaces: Surface[];
+}
+
+/** Dynamic floors and ceilings grouped by the object that owns them. */
+function groupObjectSolids(surfaces: readonly Surface[]): ObjectSolid[] {
+  const by = new Map<number, ObjectSolid>();
+  for (const s of surfaces) {
+    if ((s.flags & SURFACE_FLAG_DYNAMIC) === 0 || s.kind === SurfaceKind.Wall) continue;
+    let o = by.get(s.object);
+    if (!o) {
+      o = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity, surfaces: [] };
+      by.set(s.object, o);
+    }
+    o.surfaces.push(s);
+    for (const v of s.vertices) {
+      o.minX = Math.min(o.minX, v[0]); o.maxX = Math.max(o.maxX, v[0]);
+      o.minZ = Math.min(o.minZ, v[2]); o.maxZ = Math.max(o.maxZ, v[2]);
+    }
+  }
+  return [...by.values()];
+}
+
+/** Does the triangle's XZ footprint cover (x, z)? Edges count as inside. */
+function coversXZ(s: Surface, x: number, z: number): boolean {
+  const [a, b, c] = s.vertices;
+  const d1 = (b[0] - a[0]) * (z - a[2]) - (b[2] - a[2]) * (x - a[0]);
+  const d2 = (c[0] - b[0]) * (z - b[2]) - (c[2] - b[2]) * (x - b[0]);
+  const d3 = (a[0] - c[0]) * (z - c[2]) - (a[2] - c[2]) * (x - c[0]);
+  return (d1 >= 0 && d2 >= 0 && d3 >= 0) || (d1 <= 0 && d2 <= 0 && d3 <= 0);
+}
+
 interface StepBlock {
   kind: InvisibleWallKind;
   /** Full blocked vertical interval at the target column. */
@@ -405,14 +646,17 @@ export function findInvisibleWalls(
   surfaces: Surface[],
   opts: ProbeOptions = {},
 ): ProbeResult {
-  // The probe world is STATIC geometry only: dynamic (object) surfaces move
-  // every frame, so anomalies they cause are transient and would be stale by
-  // the time they render. The boundary still comes from the full list so cell
-  // membership matches the game's.
+  // The probe world is level geometry, plus object collision when asked for
+  // (ProbeOptions.objects): a live pool's object surfaces are only the ones
+  // near Mario, at this frame's positions, so callers that want objects
+  // build them for every object (objects/objectCollision.ts) and say so. The
+  // boundary still comes from the full list so cell membership matches the
+  // game's.
   const staticSurfaces = surfaces.filter(
     (s) => (s.flags & SURFACE_FLAG_DYNAMIC) === 0,
   );
-  const partition = new SpatialPartition(staticSurfaces, {
+  const world = opts.objects ? surfaces : staticSurfaces;
+  const partition = new SpatialPartition(world, {
     boundary: opts.boundary ?? deriveBoundary(surfaces),
     // Millions of queries over a static world: the fine-grid pre-filter
     // returns identical results with ~10× fewer candidates per query.
@@ -457,11 +701,10 @@ export function findInvisibleWalls(
 
   // Where an open column's blocked region visually ends: just above the
   // level's highest geometry (derived per level — never a hardcoded bound).
-  const levelBounds = deriveLevelBounds(staticSurfaces);
-  const skyCap = Number.isFinite(levelBounds.maxY)
-    ? levelBounds.maxY +
-      Math.max((levelBounds.maxY - levelBounds.minY) * 0.05, marioHeight)
-    : marioHeight;
+  const skyCap = opts.skyCap ?? deriveSkyCap(staticSurfaces, marioHeight);
+  // Each object's floors and ceilings, for insideObject.
+  const objectSolids = opts.objects ? groupObjectSolids(surfaces) : [];
+  const regions = opts.regions ?? null;
 
   const t0 = now();
   const segments: InvisibleWallSegment[] = [];
@@ -623,13 +866,17 @@ export function findInvisibleWalls(
     ) {
       return memoVerdict;
     }
-    const walls = partition.wallsAt(tx, tz);
     // Region mid-height: walls are near-vertical, so the ny term barely
     // participates, and one height serves the whole interval.
     const yMid = (yLow + yHigh) / 2;
     let verdict = false;
-    for (let i = 0; i < walls.length; i++) {
-      const w = walls[i];
+    // Object walls bound their solids too (a box's sides enclose its inside).
+    const statics = partition.wallsAt(tx, tz);
+    const dynamics = opts.objects ? partition.dynamicWallsAt(tx, tz) : EMPTY_WALLS;
+    const nStatic = statics.length;
+    const total = nStatic + dynamics.length;
+    for (let i = 0; i < total; i++) {
+      const w = i < nStatic ? statics[i] : dynamics[i - nStatic];
       // Cheapest rejections first — the bin is dominated by walls nowhere near
       // this column (the fine grid inflates wall footprints by the push reach).
       if (w.upperY < yLow || w.lowerY > yHigh) continue;
@@ -655,6 +902,41 @@ export function findInvisibleWalls(
     memoX = tx; memoZ = tz; memoWX = wx; memoWZ = wz;
     memoLow = yLow; memoHigh = yHigh; memoVerdict = verdict;
     return verdict;
+  };
+
+  /**
+   * Is the approach point inside one object's solid? An object resting on (or
+   * sunk into) the ground leaves the level's floor running on under it, so a
+   * column inside its body reads as somewhere Mario stands — and from there
+   * its inner faces (a shaft, a hollow, its own underside) look like walls he
+   * walks into. He can't get there: the object's sides hold him outside.
+   *
+   * Inside = straight up, the nearest of the object's floors/ceilings over the
+   * column is a FLOOR (its top, seen from below), and straight down the
+   * nearest is a CEILING (its bottom, seen from above): enclosed top and
+   * bottom by the object's own back faces. A floor-only platform has nothing
+   * below and never counts, so walking under one is untouched.
+   */
+  const insideObject = (x: number, y: number, z: number): boolean => {
+    for (const o of objectSolids) {
+      if (x < o.minX || x > o.maxX || z < o.minZ || z > o.maxZ) continue;
+      let above: Surface | null = null;
+      let aboveY = Infinity;
+      let below: Surface | null = null;
+      let belowY = -Infinity;
+      for (const s of o.surfaces) {
+        if (!coversXZ(s, x, z)) continue;
+        const h = planeHeight(s, x, z);
+        if (h > y) {
+          if (h < aboveY) { aboveY = h; above = s; }
+        } else if (h > belowY) {
+          belowY = h;
+          below = s;
+        }
+      }
+      if (above?.kind === SurfaceKind.Floor && below?.kind === SurfaceKind.Ceiling) return true;
+    }
+    return false;
   };
 
   const checkStep = (
@@ -817,7 +1099,12 @@ export function findInvisibleWalls(
     b: readonly number[],
     c: readonly number[],
     walkSide: "in" | "out",
+    regs: readonly ProbeRegion[] | null,
   ): void => {
+    const inRegs = (x: number, z: number): boolean => {
+      for (let r = 0; r < regs!.length; r++) if (inRegion(regs![r], x, z)) return true;
+      return false;
+    };
     const dx = b[0] - a[0];
     const dz = b[2] - a[2];
     const len = Math.hypot(dx, dz);
@@ -895,6 +1182,12 @@ export function findInvisibleWalls(
         }
       }
       if (nTargets === 0) continue;
+      if (regs) {
+        // Nothing this sample could report is inside: skip its queries.
+        let any = false;
+        for (let t = 0; t < nTargets && !any; t++) any = inRegs(targetX[t], targetZ[t]);
+        if (!any) continue;
+      }
       samplesProbed++;
 
       // Walkable-side seed: for ceiling edges, the topmost floor at/below the
@@ -958,10 +1251,20 @@ export function findInvisibleWalls(
           block = null;
         }
       }
+      // A regional run reports only its own cells; the cell this sample
+      // blocks at was decided exactly as a whole-level run decides it.
+      if (block && regs && !inRegs(bx, bz)) block = null;
       if (!block) continue;
       // Unreachable interior of a sealed structure: the block is the visible
       // solid, not an invisible wall.
       if (cullInsideSolid && entersSolid(wx, wz, bx, bz, block.yLow, block.yHigh)) {
+        continue;
+      }
+      // Or an approach from inside an object's body, which Mario can't reach.
+      if (
+        cullInsideSolid && objectSolids.length > 0 &&
+        insideObject(wx, (Number.isNaN(floorH) ? surfTopY + AIR_TEST_LIFT : floorH) + 1, wz)
+      ) {
         continue;
       }
       // Where Mario "stands" when he hits it: the walkable-side floor, or for
@@ -1013,9 +1316,21 @@ export function findInvisibleWalls(
   // Sharded runs: where each raw segment's source surface sits in the static
   // list, so combineShards can restore the unsharded emission order.
   const segmentOrder: number[] | undefined = shard ? [] : undefined;
-  for (let si = 0; si < staticSurfaces.length; si++) {
+  // A regional run marches what can reach a region: a sample's candidate
+  // cells lie within ~3 units of the marched edge.
+  const REACH = 3;
+  const regionsOf = (surf: Surface): readonly ProbeRegion[] | null => {
+    if (!regions) return null;
+    const v = surf.vertices;
+    const x0 = Math.min(v[0][0], v[1][0], v[2][0]) - REACH;
+    const x1 = Math.max(v[0][0], v[1][0], v[2][0]) + REACH;
+    const z0 = Math.min(v[0][2], v[1][2], v[2][2]) - REACH;
+    const z1 = Math.max(v[0][2], v[1][2], v[2][2]) + REACH;
+    return regions.filter((r) => r.maxX >= x0 && r.minX <= x1 && r.maxZ >= z0 && r.minZ <= z1);
+  };
+  for (let si = 0; si < world.length; si++) {
     if (shard && si % shard.count !== shard.index) continue;
-    const surf = staticSurfaces[si];
+    const surf = world[si];
     if (surf.type === SURFACE_CAMERA_BOUNDARY) continue;
     // find_floor never returns an intangible floor to Mario, so what his steps
     // see doesn't change across its edges — nothing to march.
@@ -1027,6 +1342,8 @@ export function findInvisibleWalls(
           ? ("in" as const)
           : null;
     if (walkSide === null) continue;
+    const regs = regionsOf(surf);
+    if (regs && regs.length === 0) continue;
     if (walkSide === "out") ceilingsProbed++;
     else floorsProbed++;
 
@@ -1037,6 +1354,7 @@ export function findInvisibleWalls(
         surf.vertices[(e + 1) % 3],
         surf.vertices[(e + 2) % 3],
         walkSide,
+        regs,
       );
     }
     if (segmentOrder) {

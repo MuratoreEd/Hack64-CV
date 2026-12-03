@@ -19,7 +19,8 @@ import {
   type SpecialPresetTypes,
 } from "./terrain";
 import { detectCollisionScale, type CollisionScale } from "./scale";
-import { findMacroPresets, type MacroPreset } from "./macro";
+import { convertRotation, findMacroPresets, type MacroPreset } from "./macro";
+import { readBehaviorCollision, type BehaviorCollision } from "./behavior";
 import { detectPatchSignatures, type PatchSignatures } from "../collision/patchSignatures";
 import { readStarNames, decodeText, type StarNames } from "../objects/starNames";
 import { Ram, US_SEGMENT_TABLE } from "../gfx/ram";
@@ -116,6 +117,7 @@ export function openRom(bytes: Uint8Array, fileName: string): RomInfo {
   copy(MAIN_CODE);
   copy(ENGINE_CODE);
   copy(EXT_CODE);
+  for (const load of findFixedDmaLoads(rom)) copy(load);
   // Text: segment 2, unpacked, behind its segment-table entry.
   const seg2 = findSegment2(rom);
   const packed = rom.subarray(seg2.start, seg2.end);
@@ -183,6 +185,54 @@ export function findSegment2(rom: Uint8Array): { start: number; end: number } {
     if (start < stop && stop <= rom.length && stop - start <= 0x100000) return { start, end: stop };
   }
   return { start: US_SEGMENT2_ROM, end: US_SEGMENT2_ROM + 0x20000 };
+}
+
+/** US dma_read(dest, srcStart, srcEnd). Hacks keep the main code where it is. */
+const DMA_READ = 0x80278504;
+
+/**
+ * ROM ranges the game's code copies to a fixed RAM address with dma_read
+ * and constant arguments:
+ *     lui a0, hi(dest); lui a1, hi(start); jal dma_read; lui a2, hi(end)
+ * (an addiu may follow each lui). ROM Manager hacks load a block of
+ * relocated object collision this way — Peach's Ruby and Treasure World
+ * Dream Edition: ROM 0x7D0000-0x800000 to RAM 0x805F0000, which objects then
+ * point at with segment-0 addresses. Vanilla has no such call.
+ */
+export function findFixedDmaLoads(rom: Uint8Array): { rom: number; ram: number; size: number }[] {
+  const word = (o: number): number =>
+    ((rom[o] << 24) | (rom[o + 1] << 16) | (rom[o + 2] << 8) | rom[o + 3]) >>> 0;
+  const jal = (0x03 << 26) | ((DMA_READ & 0x0fffffff) >>> 2);
+  const out: { rom: number; ram: number; size: number }[] = [];
+  for (const r of [MAIN_CODE, EXT_CODE]) {
+    const end = Math.min(rom.length, r.rom + r.size) - 8;
+    for (let o = r.rom + 24; o <= end; o += 4) {
+      if (word(o) !== jal >>> 0) continue;
+      const reg: Record<number, number> = {};
+      // The arguments are set in the few instructions before the jal and in
+      // its delay slot.
+      for (let k = -6; k <= 1; k++) {
+        if (k === 0) continue;
+        const w = word(o + k * 4);
+        const op = w >>> 26;
+        const rt = (w >>> 16) & 31;
+        const rs = (w >>> 21) & 31;
+        if (rt < 4 || rt > 6) continue;
+        if (op === 0x0f) reg[rt] = ((w & 0xffff) << 16) >>> 0;
+        else if ((op === 0x09 || op === 0x0d) && rs === rt && reg[rt] !== undefined) {
+          reg[rt] = op === 0x09 ? (reg[rt] + ((w << 16) >> 16)) >>> 0 : (reg[rt] | (w & 0xffff)) >>> 0;
+        } else delete reg[rt];
+      }
+      const dest = reg[4];
+      const start = reg[5];
+      const stop = reg[6];
+      if (dest === undefined || start === undefined || stop === undefined) continue;
+      if (dest >>> 24 !== 0x80 || start >= stop || stop > rom.length || stop - start > 0x200000) continue;
+      if ((dest & 0xffffff) + (stop - start) > 0x800000) continue;
+      out.push({ rom: start, ram: dest & 0xffffff, size: stop - start });
+    }
+  }
+  return out;
 }
 
 /** The course-name table (25 courses + the castle's secret stars), cleaned of
@@ -284,6 +334,95 @@ export function buildRomAreaModel(info: RomInfo, load: RomAreaLoad, act: number)
   if (problem && !load.warnings.includes(problem)) load.warnings.push(problem);
   graph.displayLists.push(...staticPieces(info, load, act, ram, segs));
   return buildModelFrom(ram, segs, graph);
+}
+
+/** Stand-in owner ids for a ROM's placements (struct Surface.object of their
+ * collision): this base + the placement's index in RomObjectCollision. */
+export const ROM_OBJECT_OWNER_BASE = 0xd0000000;
+
+/** One solid object placed in the loaded area, as it spawns. */
+export interface RomSolidObject {
+  owner: number;
+  behavior: number;
+  model: number;
+  /** World units, as placed (before any DROP_TO_FLOOR). */
+  pos: { x: number; y: number; z: number };
+  angle: [number, number, number];
+  scale: number;
+  /** The behaviour drops it to the floor below before it runs. */
+  dropToFloor: boolean;
+  /** Where its collision data is. */
+  bytes: Uint8Array;
+  at: number;
+}
+
+export interface RomObjectCollision {
+  objects: RomSolidObject[];
+  /** Solid placements whose collision model couldn't be found. */
+  unreadable: number;
+}
+
+/**
+ * The area's solid objects in act `act`: every placement whose behaviour
+ * script loads a collision model (LOAD_COLLISION_DATA), with the pose it
+ * spawns in. What the objects' C code does after spawning (moving, picking
+ * another model) isn't seen from a ROM.
+ */
+export function romObjectCollision(info: RomInfo, load: RomAreaLoad, act: number): RomObjectCollision {
+  const area = load.source;
+  const objects: RomSolidObject[] = [];
+  let unreadable = 0;
+  if (!area) return { objects, unreadable };
+  // Segment 0 (and KSEG0 addresses) is RAM itself: the stand-in RDRAM, which
+  // holds the hack's own code region and the blocks its code loads there.
+  const segment = (seg: number): Uint8Array | undefined =>
+    seg === 0 || seg === 0x80 ? info.ram : area.segments.get(seg);
+  const cache = new Map<number, BehaviorCollision | null>();
+  const place = (
+    behavior: number,
+    model: number,
+    pos: RomSolidObject["pos"],
+    angle: [number, number, number],
+  ): void => {
+    if (!behavior) return;
+    let b = cache.get(behavior);
+    if (b === undefined) {
+      b = readBehaviorCollision(behavior, segment);
+      cache.set(behavior, b);
+    }
+    if (!b || b.collision === null) return;
+    const bytes = segment(b.collision >>> 24);
+    const at = b.collision & (b.collision >>> 24 === 0x80 ? 0x1fffffff : 0xffffff);
+    if (!bytes || at + 4 > bytes.length || bytes[at] !== 0 || bytes[at + 1] !== 0x40) {
+      unreadable++;
+      return;
+    }
+    objects.push({
+      owner: (ROM_OBJECT_OWNER_BASE + objects.length) >>> 0,
+      behavior,
+      model,
+      pos,
+      angle,
+      scale: b.scale,
+      dropToFloor: b.dropToFloor,
+      bytes,
+      at,
+    });
+  };
+  for (const o of load.objects) {
+    if (o.area !== load.area || !actsInclude(o.acts, act)) continue;
+    place(o.behavior, o.model, o.pos, o.angle ?? [0, 0, 0]);
+  }
+  for (const sp of load.terrain?.specials ?? []) {
+    const preset = info.specialPresets?.get(sp.preset);
+    if (!preset) continue;
+    // SPTYPE 1, 2 and 4 read a byte yaw first; 0 and 3 spawn unrotated.
+    const yaw = preset.type === 1 || preset.type === 2 || preset.type === 4
+      ? convertRotation(sp.extra[0] ?? 0)
+      : 0;
+    place(preset.behavior, preset.model, sp.pos, [0, yaw, 0]);
+  }
+  return { objects, unreadable };
 }
 
 /** bhvStaticObject: scenery with nothing to do. Levels built like the

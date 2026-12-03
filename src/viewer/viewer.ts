@@ -86,6 +86,12 @@ export class Viewer {
   private staticView: CollisionMeshView | null = null;
   private staticKey: string | null = null;
   private dynamicView: CollisionMeshView | null = null;
+  /** The pool's own object surfaces (a live pool has only those near Mario). */
+  private poolDynamic: Surface[] = [];
+  /** Every object's collision, built by main.ts; shown instead of poolDynamic
+   * when set. */
+  private objectSurfaces: Surface[] | null = null;
+  private objectsVisible = true;
   // Per-kind visibility is the viewer's state, not a mesh's: freshly built
   // meshes inherit it (they used to come back all-visible on every pool
   // refresh while the HUD checkbox still said hidden).
@@ -290,11 +296,31 @@ export class Viewer {
         this.frame(bounds);
       }
     }
+    this.poolDynamic = surfaces.filter(isDynamic);
+    if (!this.objectSurfaces) this.rebuildDynamic();
+    this.applyViewMode();
+  }
+
+  /** Show every object's collision (null: fall back to the pool's own object
+   * surfaces). */
+  setObjectSurfaces(surfaces: Surface[] | null): void {
+    this.objectSurfaces = surfaces;
+    this.rebuildDynamic();
+    this.applyViewMode();
+  }
+
+  /** Object collision on or off — in the textured view too, where it is the
+   * only sign of the solid objects (the textured view draws no objects). */
+  setObjectsVisible(visible: boolean): void {
+    this.objectsVisible = visible;
+    this.applyViewMode();
+  }
+
+  private rebuildDynamic(): void {
     this.replaceView(
       "dynamic",
-      buildCollisionMesh(surfaces.filter(isDynamic), { zFlip: this.zFlip }),
+      buildCollisionMesh(this.objectSurfaces ?? this.poolDynamic, { zFlip: this.zFlip }),
     );
-    this.applyViewMode();
   }
 
   private replaceView(which: "static" | "dynamic", view: CollisionMeshView): void {
@@ -518,7 +544,7 @@ export class Viewer {
     const textured = this.texturedVisible && this.modelGroup !== null;
     if (this.modelGroup) this.modelGroup.visible = textured;
     if (this.staticView) this.staticView.group.visible = !textured;
-    if (this.dynamicView) this.dynamicView.group.visible = !textured;
+    if (this.dynamicView) this.dynamicView.group.visible = this.objectsVisible;
     this.needsRender = true;
   }
 
@@ -811,7 +837,7 @@ export class Viewer {
     this.onAnomalyPick(seg ?? null, box ?? null);
   }
 
-  private highlightSegment(seg: InvisibleWallSegment | null): void {
+  highlightSegment(seg: InvisibleWallSegment | null): void {
     if (this.anomalyHighlight) {
       this.anomalyGroup.remove(this.anomalyHighlight);
       this.anomalyHighlight.geometry.dispose();

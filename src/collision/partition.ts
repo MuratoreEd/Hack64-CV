@@ -469,11 +469,12 @@ export class SpatialPartition {
   }
 
   /**
-   * All STATIC floors whose XZ footprint contains (x, z), in the cell's scan
-   * order, each with its plane height at (x, z). Unlike findFloor (which
-   * returns the first hit below y+78), this sees the column's whole floor
-   * stack — the probe uses it to find the floor that truncates a blocked
-   * vertical region from above. Static-only, matching the probe world.
+   * All floors whose XZ footprint contains (x, z) — object (dynamic) floors
+   * first, then level floors, each list in the cell's scan order — with
+   * their plane height at (x, z). Unlike findFloor (which returns the first
+   * hit below y+78), this sees the column's whole floor stack — the probe
+   * uses it to find the floor that truncates a blocked vertical region from
+   * above.
    */
   floorsAt(xPos: number, zPos: number): { surface: Surface; height: number }[] {
     const x = toS16(xPos);
@@ -483,16 +484,20 @@ export class SpatialPartition {
     const czi = this.queryCell(z);
     const idx = czi * this.numCells + cxi;
     const out: { surface: Surface; height: number }[] = [];
-    for (const surf of this.candidates(
-      this.fineStatic, this.staticCells, idx, cxi, czi, "floors", x, z,
-    )) {
-      if (surf.type === SURFACE_CAMERA_BOUNDARY) continue;
-      if (surf.normal.y === 0) continue;
-      if (!floorContainsXZ(surf, x, z)) continue;
-      const height =
-        -(x * surf.normal.x + surf.normal.z * z + surf.originOffset) /
-        surf.normal.y;
-      out.push({ surface: surf, height });
+    const lists = [
+      this.candidates(this.fineDynamic, this.dynamicCells, idx, cxi, czi, "floors", x, z),
+      this.candidates(this.fineStatic, this.staticCells, idx, cxi, czi, "floors", x, z),
+    ];
+    for (const list of lists) {
+      for (const surf of list) {
+        if (surf.type === SURFACE_CAMERA_BOUNDARY) continue;
+        if (surf.normal.y === 0) continue;
+        if (!floorContainsXZ(surf, x, z)) continue;
+        const height =
+          -(x * surf.normal.x + surf.normal.z * z + surf.originOffset) /
+          surf.normal.y;
+        out.push({ surface: surf, height });
+      }
     }
     return out;
   }
@@ -518,6 +523,19 @@ export class SpatialPartition {
     const idx = czi * this.numCells + cxi;
     return this.candidates(
       this.fineStatic, this.staticCells, idx, cxi, czi, "walls", x, z,
+    );
+  }
+
+  /** wallsAt's twin for object (dynamic) walls — same contract. */
+  dynamicWallsAt(xPos: number, zPos: number): readonly Surface[] {
+    const x = toS16(xPos);
+    const z = toS16(zPos);
+    if (!this.inBounds(x, z)) return EMPTY_LIST;
+    const cxi = this.queryCell(x);
+    const czi = this.queryCell(z);
+    const idx = czi * this.numCells + cxi;
+    return this.candidates(
+      this.fineDynamic, this.dynamicCells, idx, cxi, czi, "walls", x, z,
     );
   }
 

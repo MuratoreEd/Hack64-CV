@@ -64,6 +64,9 @@ export interface ScriptObject {
   behavior: number;
   /** Facing, degrees (ROM reads only). */
   yaw?: number;
+  /** oFaceAngle pitch, yaw, roll as the game spawns the object, in its
+   * 0x10000-per-turn units (ROM reads only). */
+  angle?: [number, number, number];
 }
 
 export interface RomRange {

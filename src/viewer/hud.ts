@@ -33,6 +33,9 @@ export interface InspectorInfo {
   blockerKind: string | null;
   sourceAddr: number;
   sourceKind: string | null;
+  /** When the blocking / marched surface is an object's: which object. */
+  blockerObject?: string | null;
+  sourceObject?: string | null;
 }
 
 /** Which collision engine the ROM was identified as, and on what evidence. */
@@ -109,6 +112,8 @@ export interface HudCallbacks {
   onBrowseRom?(): void;
   /** A stage was picked in the ROM panel. `area` null = the level's default. */
   onRomSelect?(level: number, area: number | null, act: number): void;
+  /** Object collision switched on or off (shown, and probed). */
+  onObjectCollision?(on: boolean): void;
 }
 
 /** The ROM panel: which ROM is open and, while browsing it, the pickers. */
@@ -135,6 +140,9 @@ export interface Hud {
    * stop instead of to connect. */
   setStatus(text: string, connected: boolean, active?: boolean): void;
   setCounts(counts: Record<SurfaceKind, number>): void;
+  /** How many solid objects the object-collision toggle covers, and what to
+   * say about them on hover; null hides the toggle. */
+  setObjectCollision(count: number | null, title?: string): void;
   /** `pos` null: no Mario line. `posLabel` names what `pos` is ("mario"). */
   setContext(
     level: number,
@@ -373,6 +381,25 @@ export function createHud(
     label.append(checkbox, swatch, name, count);
     hud.appendChild(label);
   }
+
+  // Object collision: every solid object's collision, drawn (in the textured
+  // view too, which draws no objects) and included in the probe. Hidden until
+  // a stage has solid objects.
+  const objectsLabel = document.createElement("label");
+  const objectsCheckbox = document.createElement("input");
+  objectsCheckbox.type = "checkbox";
+  objectsCheckbox.checked = true;
+  objectsCheckbox.addEventListener("change", () => {
+    viewer.setObjectsVisible(objectsCheckbox.checked);
+    callbacks.onObjectCollision?.(objectsCheckbox.checked);
+  });
+  const objectsName = document.createElement("span");
+  objectsName.textContent = "Object collision";
+  const objectsCount = document.createElement("span");
+  objectsCount.className = "count";
+  objectsLabel.append(objectsCheckbox, objectsName, objectsCount);
+  objectsLabel.style.display = "none";
+  hud.appendChild(objectsLabel);
 
   // Textured-view toggle: swaps the collision mesh for the level's real
   // (textured) geometry. Hidden until a model has been parsed from RDRAM.
@@ -679,6 +706,11 @@ export function createHud(
     setCounts(counts) {
       for (const kind of ORDER) countEls[kind].textContent = String(counts[kind]);
     },
+    setObjectCollision(count, title = "") {
+      objectsLabel.style.display = count === null || count === 0 ? "none" : "";
+      objectsCount.textContent = count === null ? "" : String(count);
+      objectsLabel.title = title;
+    },
     setContext(level, area, pos, scale, scaleVerified, posLabel = "mario") {
       // An unmeasured scale is shown even at 1×: a scale carried over from
       // another level is exactly the silent 4× error this line exists to expose.
@@ -778,12 +810,20 @@ export function createHud(
         lines.push(`blocked y ${c.yLow.toFixed(0)} → ${c.yHigh.toFixed(0)}`);
       }
       if (info.blockerAddr) {
-        lines.push(`blocked by ${info.blockerKind ?? "surface"} ${hex(info.blockerAddr)}`);
+        lines.push(
+          info.blockerObject
+            ? `blocked by ${info.blockerKind ?? "surface"} of ${info.blockerObject}`
+            : `blocked by ${info.blockerKind ?? "surface"} ${hex(info.blockerAddr)}`,
+        );
       } else {
         lines.push("no blocking surface (missing floor)");
       }
       lines.push(`stepping from floor y ${info.standY.toFixed(0)}`);
-      lines.push(`edge ${info.sourceKind ?? "surface"} ${hex(info.sourceAddr)}`);
+      lines.push(
+        info.sourceObject
+          ? `edge ${info.sourceKind ?? "surface"} of ${info.sourceObject}`
+          : `edge ${info.sourceKind ?? "surface"} ${hex(info.sourceAddr)}`,
+      );
       lines.push(
         `run: ${info.samples} sample${info.samples === 1 ? "" : "s"}, ` +
           `y ${info.runLow.toFixed(0)} → ${info.runHigh.toFixed(0)} overall`,
