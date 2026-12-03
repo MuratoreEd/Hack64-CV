@@ -69,6 +69,7 @@ import {
   type StarSource,
 } from "./objects/collectibles";
 import { readLevelObjects } from "./objects/levelScript";
+import { SolidTracker } from "./objects/solidTracker";
 import { readStarNames, type StarNames } from "./objects/starNames";
 import type { ObjectRecord, ObjectsMessage, Vec3 } from "./net/protocol";
 import type { JumpItem, RomPanelInfo } from "./viewer/hud";
@@ -781,6 +782,10 @@ function sineTable(ram: Uint8Array | null): Float32Array {
   return table;
 }
 
+/** What the pool has shown about which live objects are solid. */
+const solidTracker = new SolidTracker();
+let solidFor = "";
+
 const OBJECT_POOL = 0x8033d488;
 const OBJECT_SIZE = 0x260;
 
@@ -806,11 +811,17 @@ function liveSolidObjects(): SolidObjects | null {
   }
   // Within its collision distance the game has loaded an object's surfaces —
   // unless it isn't solid right now (behaviours that load their collision
-  // only in some states). The pool says which; a pool with no object surfaces
-  // at all says nothing (a bridge that leaves them out).
+  // only in some states; see objects/solidTracker.ts). The pool says which,
+  // and what it said is remembered once Mario walks away. A pool with no
+  // object surfaces at all says nothing (a bridge that leaves them out).
   const inPool = new Set<number>();
   for (const s of liveSurfaces) if (s.flags & SURFACE_FLAG_DYNAMIC) inPool.add(s.object >>> 0);
   const mario = lastState?.pos ?? null;
+  if (solidFor !== levelKey) {
+    solidTracker.reset();
+    solidFor = levelKey;
+  }
+  const now = Date.now();
   const inputs: ObjectCollisionInput[] = [];
   const names = new Map<number, string>();
   let unreadable = 0;
@@ -818,10 +829,12 @@ function liveSolidObjects(): SolidObjects | null {
     const c = rec[9];
     if (!c) continue;
     const owner = (OBJECT_POOL + rec[0] * OBJECT_SIZE) >>> 0;
-    if (mario && inPool.size > 0 && !inPool.has(owner)) {
-      const d = Math.hypot(c.p[0] - mario.x, c.p[1] - mario.y, c.p[2] - mario.z);
-      if (d < 0.9 * c.r) continue;
-    }
+    const inRange =
+      mario !== null &&
+      Math.hypot(c.p[0] - mario.x, c.p[1] - mario.y, c.p[2] - mario.z) < 0.9 * c.r;
+    const id = `${rec[0]}:${hex(rec[1])}:${hex(c.d)}`;
+    const seen = mario && inPool.size > 0 ? inPool.has(owner) : null;
+    if (!solidTracker.observe(id, inRange, seen, now)) continue;
     const at = c.d >>> 24 === 0x80 ? c.d & 0x1fffffff : -1;
     if (at < 0 || at + 4 > ram.length || ram[at] !== 0 || ram[at + 1] !== 0x40) {
       unreadable++;
@@ -1107,6 +1120,7 @@ let wasAttached = true;
  * identity + level model — instead of trusting what was learned before. */
 function distrustSession(): void {
   gfxKey = "";
+  solidTracker.reset();
   // Another ROM may be loaded now: what was read from the old one is void.
   romCache.clear();
   romAsked.clear();
@@ -1253,6 +1267,7 @@ const client = new LiveClient(bridgeUrl, {
   onObjects: (objects) => {
     if (romView) return;
     lastObjects = objects;
+    debug.objects = objects;
     syncCollectibles();
     syncObjectCollision();
   },
