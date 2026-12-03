@@ -8,13 +8,23 @@
 // same detectors read them unchanged.
 
 import { decompress, isCompressed, normalizeRom, romHeaderName } from "./romImage";
-import { listRomLevels, loadRomLevel, segmentBytes, type RomLevel } from "./levelScript";
-import { findSpecialPresets, loadAreaTerrain, type AreaTerrain, type SpecialPresetTypes } from "./terrain";
+import { listRomLevels, loadRomLevel, segmentBytes, type RomArea, type RomLevel } from "./levelScript";
+import { walkGeoLayout } from "./geo";
+import { buildModelFrom, type LevelModel } from "../gfx/level";
+import {
+  findSpecialPresetTable,
+  loadAreaTerrain,
+  type AreaTerrain,
+  type SpecialPreset,
+  type SpecialPresetTypes,
+} from "./terrain";
 import { detectCollisionScale, type CollisionScale } from "./scale";
+import { findMacroPresets, type MacroPreset } from "./macro";
 import { detectPatchSignatures, type PatchSignatures } from "../collision/patchSignatures";
 import { readStarNames, decodeText, type StarNames } from "../objects/starNames";
 import { Ram, US_SEGMENT_TABLE } from "../gfx/ram";
-import type { ScriptObject } from "../objects/levelScript";
+import { actsInclude, type ScriptObject } from "../objects/levelScript";
+import type { AreaDisplayList } from "../gfx/graph";
 
 /** Vanilla level number -> course number (gLevelToCourseNumTable) and name.
  * Course 0 = not a course (castle, Bowser fights, ending). */
@@ -81,7 +91,13 @@ export interface RomInfo {
   scale: CollisionScale;
   signatures: PatchSignatures;
   presets: SpecialPresetTypes | null;
+  /** The special-object presets in full (model and behaviour too). */
+  specialPresets: Map<number, SpecialPreset> | null;
+  /** MacroObjectPresets, for the areas' macro object lists. */
+  macroPresets: MacroPreset[] | null;
   starNames: StarNames | null;
+  /** The stand-in RDRAM: code at its RAM addresses, the text segment. */
+  ram: Uint8Array;
 }
 
 /** Open a ROM file's bytes. Throws with a message for the user when it isn't
@@ -112,6 +128,7 @@ export function openRom(bytes: Uint8Array, fileName: string): RomInfo {
   }
 
   const starNames = text ? readStarNames(ram) : null;
+  const specialPresets = findSpecialPresetTable(rom);
   const courseNames = text ? readCourseNames(ram) : null;
   const levels = levelNums
     .map((level): RomLevelEntry => {
@@ -128,8 +145,11 @@ export function openRom(bytes: Uint8Array, fileName: string): RomInfo {
     levels,
     scale: detectCollisionScale(rom),
     signatures: detectPatchSignatures(ram),
-    presets: findSpecialPresets(rom),
+    presets: specialPresets && new Map([...specialPresets].map(([id, e]) => [id, e.type])),
+    specialPresets,
+    macroPresets: findMacroPresets(rom),
     starNames,
+    ram,
   };
 }
 
@@ -190,6 +210,10 @@ export interface RomAreaLoad {
   objects: ScriptObject[];
   terrain: AreaTerrain | null;
   marioStart: RomLevel["marioStart"];
+  /** The area as the script left it (segments, geo layout), for the model. */
+  source: RomArea | null;
+  /** The level's models, by id (for the static pieces the model draws). */
+  models: RomLevel["models"];
   /** Problems worth telling the user about. */
   warnings: string[];
 }
@@ -197,7 +221,7 @@ export interface RomAreaLoad {
 /** Load one area of one level. `area` null = the first area the script
  * defines (where Mario starts, when the script says). */
 export function loadRomArea(info: RomInfo, level: number, area: number | null): RomAreaLoad | null {
-  const L = loadRomLevel(info.rom, level);
+  const L = loadRomLevel(info.rom, level, info.macroPresets);
   if (!L) return null;
   const areas = L.areas.map((a) => a.index);
   const want = area ?? L.marioStart?.area ?? areas[0];
@@ -222,6 +246,85 @@ export function loadRomArea(info: RomInfo, level: number, area: number | null): 
     objects: L.objects,
     terrain,
     marioStart: L.marioStart,
+    source: a ?? null,
+    models: L.models,
     warnings,
   };
+}
+
+/** The area's textured model: its geo layout walked and its display lists
+ * drawn through a stand-in RDRAM holding the area's segments, the way the
+ * live view reads them out of the game's. Null when the area draws nothing;
+ * a geo layout that can't be followed to its end adds to `warnings`. */
+export function buildRomAreaModel(info: RomInfo, load: RomAreaLoad, act: number): LevelModel | null {
+  const area = load.source;
+  if (!area) return null;
+  // Code and text first, as openRom placed them, then each segment.
+  let size = info.ram.length;
+  const placed: [number, Uint8Array][] = [];
+  for (const [seg, bytes] of area.segments) {
+    placed.push([seg, bytes]);
+    size += (bytes.length + 15) & ~15;
+  }
+  const bytes = new Uint8Array(size + 16);
+  bytes.set(info.ram);
+  // A segment the area doesn't load points past the end: reads from it fail
+  // instead of landing in the code.
+  const segs = new Array<number>(32).fill(size);
+  segs[2] = TEXT_RAM;
+  let at = info.ram.length;
+  for (const [seg, data] of placed) {
+    bytes.set(data, at);
+    segs[seg] = at;
+    at += (data.length + 15) & ~15;
+  }
+  const ram = new Ram(bytes);
+  const graph = walkGeoLayout(ram, segs, area.geo);
+  const problem = graph.error && `geo layout: ${graph.error}`;
+  if (problem && !load.warnings.includes(problem)) load.warnings.push(problem);
+  graph.displayLists.push(...staticPieces(info, load, act, ram, segs));
+  return buildModelFrom(ram, segs, graph);
+}
+
+/** bhvStaticObject: scenery with nothing to do. Levels built like the
+ * original game draw much of their stage this way (Bowser in the Dark World,
+ * Rainbow Ride: nearly all of it), placed as special objects in the
+ * collision data or as OBJECTs. The live view leaves objects out because
+ * the game draws them itself; from a ROM, without these, those stages are
+ * mostly missing. */
+const BHV_STATIC_OBJECT = 0x13002a48;
+
+/** The display lists of the area's static scenery, each placed where its
+ * object stands. */
+function staticPieces(
+  info: RomInfo,
+  load: RomAreaLoad,
+  act: number,
+  ram: Ram,
+  segs: number[],
+): AreaDisplayList[] {
+  const placed: { model: number; pos: { x: number; y: number; z: number }; yaw: number }[] = [];
+  for (const o of load.objects) {
+    if (o.area !== load.area || o.behavior !== BHV_STATIC_OBJECT || !actsInclude(o.acts, act)) continue;
+    placed.push({ model: o.model, pos: o.pos, yaw: o.yaw ?? 0 });
+  }
+  for (const sp of load.terrain?.specials ?? []) {
+    const preset = info.specialPresets?.get(sp.preset);
+    if (!preset || preset.behavior !== BHV_STATIC_OBJECT) continue;
+    // Special objects carry a byte angle when their type reads one.
+    const yaw = preset.type === 0 ? 0 : ((sp.extra[0] ?? 0) & 0xff) * (360 / 256);
+    placed.push({ model: preset.model, pos: sp.pos, yaw });
+  }
+  const out: AreaDisplayList[] = [];
+  const div = info.scale.scale || 1;
+  for (const p of placed) {
+    const m = load.models.get(p.model);
+    if (!m) continue;
+    const place = { pos: p.pos, yaw: (p.yaw * Math.PI) / 180, div };
+    if (m.dl !== undefined) out.push({ addr: m.dl, layer: m.layer ?? 1, place });
+    else if (m.geo !== undefined) {
+      for (const dl of walkGeoLayout(ram, segs, m.geo).displayLists) out.push({ ...dl, place });
+    }
+  }
+  return out;
 }

@@ -283,6 +283,22 @@ function surfaceFields(
  * its ids up from 0 with no gaps for a long run; that run is the signature.
  */
 export function findSpecialPresets(rom: Uint8Array): SpecialPresetTypes | null {
+  const table = findSpecialPresetTable(rom);
+  return table && new Map([...table].map(([id, e]) => [id, e.type]));
+}
+
+/** A special-object preset: what a special object of that id spawns. */
+export interface SpecialPreset {
+  /** SPTYPE: what the object reads after its position. */
+  type: number;
+  defParam: number;
+  model: number;
+  /** Segmented behaviour address (0x13xxxxxx), 0 for none. */
+  behavior: number;
+}
+
+/** The special-object preset table (see findSpecialPresets), entry by id. */
+export function findSpecialPresetTable(rom: Uint8Array): Map<number, SpecialPreset> | null {
   const limit = Math.min(rom.length, 0x400000) - 8;
   const entryOk = (o: number): boolean => {
     if (rom[o + 1] > 4) return false;
@@ -296,13 +312,20 @@ export function findSpecialPresets(rom: Uint8Array): SpecialPresetTypes | null {
     if (n < 32) continue;
     // Past the counting run the table carries on with whatever ids it has
     // (vanilla: up to 0x89, then a 0xFF terminator).
-    const types: SpecialPresetTypes = new Map();
-    for (let e = o; e + 8 <= rom.length && types.size < 256; e += 8) {
+    const table = new Map<number, SpecialPreset>();
+    for (let e = o; e + 8 <= rom.length && table.size < 256; e += 8) {
       if (!entryOk(e)) break;
-      if (!types.has(rom[e])) types.set(rom[e], rom[e + 1]);
+      if (!table.has(rom[e])) {
+        table.set(rom[e], {
+          type: rom[e + 1],
+          defParam: rom[e + 2],
+          model: rom[e + 3],
+          behavior: ((rom[e + 4] << 24) | (rom[e + 5] << 16) | (rom[e + 6] << 8) | rom[e + 7]) >>> 0,
+        });
+      }
       if (rom[e] === 0xff) break;
     }
-    return types;
+    return table;
   }
   return null;
 }

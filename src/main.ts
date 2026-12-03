@@ -57,6 +57,7 @@ import {
   courseOfLevel,
   loadRomArea,
   openRom,
+  buildRomAreaModel,
   type RomAreaLoad,
   type RomInfo,
 } from "./rom/romSession";
@@ -75,6 +76,8 @@ let romView: { level: number; area: number; act: number } | null = null;
 let romLoad: RomAreaLoad | null = null;
 /** The stage last browsed, to come back to from live. */
 let romResume: { level: number; area: number; act: number } | null = null;
+/** The ROM stage the textured model on screen was built for. */
+let romModelFor = "";
 
 // The packaged exe carries every development tool too: while the project is in
 // development, the exe is how it actually gets used. That's the ground-truth
@@ -1062,11 +1065,24 @@ function showRomStage(level: number, area: number | null, act: number): void {
   applyProfile(); // re-parses the pool itself when the wall threshold changed
   if (!same) adoptRomPool();
   viewer.setModelScale(worldScale);
-  // No textured view from a ROM (yet): that needs the geo layouts walked.
-  viewer.setLevelModel(null);
-  hud.setTexturedAvailable(false);
-  hud.setSkyboxAvailable(false);
-  hud.setFogAvailable(false);
+  // The textured view: the area's geo layout and its static scenery, which
+  // can differ by act.
+  const modelFor = `${info.fileName}:${levelKey}:${actNow}`;
+  if (!same || romModelFor !== modelFor) {
+    romModelFor = modelFor;
+    let model: ReturnType<typeof buildRomAreaModel> = null;
+    try {
+      model = buildRomAreaModel(info, load, actNow);
+    } catch (err) {
+      console.warn("ROM level model failed:", err);
+      load.warnings.push(`textured view: ${(err as Error).message}`);
+    }
+    viewer.setLevelModel(model);
+    hud.setTexturedAvailable(model !== null);
+    hud.setSkyboxAvailable(model?.skybox != null);
+    hud.setFogAvailable(model?.fog != null);
+    debug.levelModel = model;
+  }
 
   lastObjects = romObjects(load, romView);
   levelPlaced = placedStars(load.objects);
@@ -1205,6 +1221,11 @@ function leaveRom(): void {
   romResume = romView;
   romView = null;
   romLoad = null;
+  romModelFor = "";
+  viewer.setLevelModel(null);
+  hud.setTexturedAvailable(false);
+  hud.setSkyboxAvailable(false);
+  hud.setFogAvailable(false);
   levelKey = "";
   lastObjects = null;
   lastState = null;

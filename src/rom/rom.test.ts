@@ -233,8 +233,8 @@ describe("level script from ROM", () => {
     expect(L.warnings).toEqual([]);
     expect(L.areas.map((a) => [a.index, a.terrain])).toEqual([[1, 0x0e000040], [2, null]]);
     expect(L.objects).toEqual([
-      { area: 1, acts: 0x1f, model: 0x55, pos: { x: 100, y: 200, z: 300 }, behParams: 0x00080000, behavior: 0x13002250 },
-      { area: 2, acts: 0x04, model: 0, pos: { x: -5, y: 0, z: 5 }, behParams: 0, behavior: 0x13003eac },
+      { area: 1, acts: 0x1f, model: 0x55, pos: { x: 100, y: 200, z: 300 }, behParams: 0x00080000, behavior: 0x13002250, yaw: 0 },
+      { area: 2, acts: 0x04, model: 0, pos: { x: -5, y: 0, z: 5 }, behParams: 0, behavior: 0x13003eac, yaw: 0 },
     ]);
     expect(L.models.get(0x55)).toEqual({ geo: 0x0e000080 });
     expect(L.marioStart).toEqual({ area: 1, yaw: 90, pos: { x: 1, y: 2, z: 3 } });

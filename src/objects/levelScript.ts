@@ -62,6 +62,8 @@ export interface ScriptObject {
   behParams: number;
   /** Segmented behaviour address (0x13xxxxxx), as the script names it. */
   behavior: number;
+  /** Facing, degrees (ROM reads only). */
+  yaw?: number;
 }
 
 export interface RomRange {

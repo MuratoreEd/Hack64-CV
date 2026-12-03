@@ -21,6 +21,7 @@
 
 import { decompress, isCompressed } from "./romImage";
 import type { ScriptObject } from "../objects/levelScript";
+import { readMacroObjects, type MacroPreset } from "./macro";
 
 /** A command at a resolved place: the bytes it's in and where. */
 interface Code {
@@ -46,7 +47,8 @@ export interface RomArea {
 export interface RomLevel {
   level: number;
   areas: RomArea[];
-  /** Every OBJECT placement in the level, all areas, all acts. */
+  /** Every placement in the level, all areas, all acts: OBJECT commands,
+   * then each area's macro objects (when the presets are known). */
   objects: ScriptObject[];
   /** Segment number -> its bytes, as the level left them. */
   segments: Map<number, Uint8Array>;
@@ -147,8 +149,13 @@ export function listRomLevels(rom: Uint8Array): number[] {
 }
 
 /** Run level `level`'s script out of `rom`. Returns null when the ROM has no
- * such level. */
-export function loadRomLevel(rom: Uint8Array, level: number): RomLevel | null {
+ * such level. `macroPresets` (findMacroPresets) lets the areas' macro object
+ * lists be read too. */
+export function loadRomLevel(
+  rom: Uint8Array,
+  level: number,
+  macroPresets: MacroPreset[] | null = null,
+): RomLevel | null {
   const segments = new Map<number, Uint8Array>();
   const warnings: string[] = [];
   const skipped: string[] = [];
@@ -349,6 +356,7 @@ export function loadRomLevel(rom: Uint8Array, level: number): RomLevel | null {
             pos: { x: s16(bytes, pos + 4), y: s16(bytes, pos + 6), z: s16(bytes, pos + 8) },
             behParams: u32(bytes, pos + 16),
             behavior: u32(bytes, pos + 20),
+            yaw: s16(bytes, pos + 12),
           });
         }
         break;
@@ -381,6 +389,19 @@ export function loadRomLevel(rom: Uint8Array, level: number): RomLevel | null {
       !isCollisionAt(segments.get(0x0e), a.terrain) && isCollisionAt(bank, a.terrain)
     ) {
       a.segments.set(0x0e, bank);
+    }
+    if (macroPresets && a.macroObjects !== null) {
+      // The script turns the pointer into a RAM address as it runs, so the
+      // list is in the segment as the script left it; failing that, the
+      // area's own bank (older ROM Manager levels).
+      const read = (segs: Map<number, Uint8Array>): ScriptObject[] | null => {
+        const bytes = segs.get(a.macroObjects! >>> 24);
+        const off = a.macroObjects! & 0xffffff;
+        return bytes && off < bytes.length ? readMacroObjects(bytes, off, macroPresets, a.index) : null;
+      };
+      const macros = read(segments) ?? read(a.segments);
+      if (macros) objects.push(...macros);
+      else warnings.push(`area ${a.index}'s macro objects couldn't be read`);
     }
   }
 

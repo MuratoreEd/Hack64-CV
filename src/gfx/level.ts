@@ -4,7 +4,10 @@
 import { Ram, readSegmentTable } from "./ram";
 import {
   collectAreaDisplayLists,
+  findBackgroundNode,
   findPerspectiveNode,
+  type AreaDisplayList,
+  type BackgroundNode,
   type PerspectiveNode,
 } from "./graph";
 import {
@@ -38,23 +41,60 @@ export interface LevelModel {
  * no loaded area is found (e.g. title screen). */
 export function buildLevelModel(rdram: Uint8Array): LevelModel | null {
   const ram = new Ram(rdram);
-  const segs = readSegmentTable(ram);
   const dls = collectAreaDisplayLists(ram);
-  if (!dls || dls.length === 0) return null;
+  if (!dls) return null;
+  return buildModelFrom(ram, readSegmentTable(ram), {
+    displayLists: dls,
+    background: findBackgroundNode(ram),
+    perspective: findPerspectiveNode(ram),
+  });
+}
+
+/** What a level model is drawn from: the area's terrain display lists and
+ * the two graph nodes that shape the scene around them. */
+export interface AreaGraph {
+  displayLists: AreaDisplayList[];
+  background: BackgroundNode | null;
+  perspective: PerspectiveNode | null;
+}
+
+/** Build the model from an area's display lists, read through `ram` and the
+ * segment table `segs` (the live game's, or a ROM's stand-in). */
+export function buildModelFrom(ram: Ram, segs: number[], graph: AreaGraph): LevelModel | null {
+  const dls = graph.displayLists;
+  if (dls.length === 0) return null;
 
   const batches = new Map<string, GfxBatch>();
   const textureCache = new Map<string, DecodedTexture | null>();
   const fogState: FogState = { color: null, fm: 0, fo: 0, used: false };
   for (const dl of dls) {
-    interpretDisplayList(
-      ram,
-      segs,
-      dl.addr,
-      dl.layer,
-      batches,
-      textureCache,
-      fogState,
-    );
+    if (!dl.place) {
+      interpretDisplayList(ram, segs, dl.addr, dl.layer, batches, textureCache, fogState);
+      continue;
+    }
+    // A placed model: drawn on its own, moved into place, then merged.
+    const own = new Map<string, GfxBatch>();
+    interpretDisplayList(ram, segs, dl.addr, dl.layer, own, textureCache, fogState);
+    const { pos, yaw, div } = dl.place;
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    for (const [key, b] of own) {
+      const p = b.positions;
+      for (let i = 0; i < p.length; i += 3) {
+        const x = p[i];
+        const z = p[i + 2];
+        p[i] = (x * c + z * s + pos.x) / div;
+        p[i + 1] = (p[i + 1] + pos.y) / div;
+        p[i + 2] = (z * c - x * s + pos.z) / div;
+      }
+      const into = batches.get(key);
+      if (!into) batches.set(key, b);
+      else {
+        for (const v of b.positions) into.positions.push(v);
+        for (const v of b.uvs) into.uvs.push(v);
+        for (const v of b.colors) into.colors.push(v);
+      }
+    }
   }
 
   const out = [...batches.values()].filter((b) => b.positions.length > 0);
@@ -65,8 +105,8 @@ export function buildLevelModel(rdram: Uint8Array): LevelModel | null {
     batches: out,
     displayLists: dls.length,
     triangles,
-    skybox: parseSkybox(ram, segs),
-    fog: buildFog(fogState, findPerspectiveNode(ram)),
+    skybox: parseSkybox(ram, segs, graph.background),
+    fog: buildFog(fogState, graph.perspective),
   };
 }
 
