@@ -38,6 +38,16 @@
 // other find_floor change. That association is EMPIRICAL — main.ts treats a
 // patched threshold as a hint for "extreme" selection only until the oracle
 // observes the rule directly (oracle.detectFloorSelect), and says which it is.
+//
+// 2026-12-02: the rule is now read from the code itself (patchSignatures.ts
+// selectionRule), which settles it before Mario ever stands anywhere. Of 31
+// local hacks, ten rewrite find_floor_from_list to take the highest floor
+// (Peach's Ruby, Integration of Fragments, Until Tomorrow, ...) and NONE
+// touches find_ceil_from_list — so the ceiling rule is its own setting and
+// stays "first". Treating "extreme" as "highest floor AND lowest ceiling"
+// misjudged ceilings on every one of those hacks. The threshold-based guess
+// is only a fallback now, and a poor one: Frame-patched Hard keeps vanilla
+// floors, while unpatched Peach's Ruby doesn't.
 
 /** How find_floor / find_ceil pick among the containing surfaces in a cell. */
 export type FloorSelect =
@@ -57,7 +67,11 @@ export type WallModel =
 export interface CollisionProfile {
   /** |normal.y| at or below which a surface is a WALL rather than floor/ceiling. */
   wallThreshold: number;
+  /** How find_floor picks among a cell's floors. */
   select: FloorSelect;
+  /** How find_ceil picks among a cell's ceilings. Absent = "first" (every
+   * hack seen keeps the vanilla ceiling loop). */
+  ceilSelect?: FloorSelect;
   walls: WallModel;
 }
 

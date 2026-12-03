@@ -196,12 +196,20 @@ const scaleVerified = () => levelKey !== "" && scaleVerifiedFor === scaleKey();
 //   - the partition walk (patchDetect.ts): the threshold, inferred from which
 //     list the game filed borderline surfaces in — the fallback when the code
 //     is somewhere the signatures don't know;
+//   - code signatures again (selectionRule): how find_floor_from_list and
+//     find_ceil_from_list pick among overlapping surfaces;
 //   - the oracle (detectFloorSelect): the floor-selection rule, observed only
 //     when two containing floors disagree under Mario, so it is debounced.
-// Floor selection has no code signature (Frame's patcher doesn't touch it), so
-// until observed it's ASSUMED from the threshold — see profile.ts for why.
+// The floor rule used to have no code signature, so until the oracle saw it
+// it was ASSUMED from the threshold. On hacks that take the highest floor
+// without Frame's patch (Peach's Ruby) that showed invisible walls that
+// weren't there, which vanished when Mario happened to stand over two floors
+// and the oracle flipped the rule. The code now settles it up front; the
+// observation and the guess only fill in when the code isn't recognised.
 let sigWalls: WallModel | null = null;
 let sigThreshold: number | null = null;
+let sigSelect: FloorSelect | null = null;
+let sigCeilSelect: FloorSelect | null = null;
 let walkThreshold: number | null = null;
 let observedSelect: FloorSelect | null = null;
 let selectCandidate: FloorSelect | null = null;
@@ -219,7 +227,7 @@ interface ProfileVerdict {
   known: boolean;
   thresholdSource: "code" | "partition" | null;
   wallsSource: "code" | "threshold" | null;
-  selectSource: "observed" | "threshold" | null;
+  selectSource: "code" | "observed" | "threshold" | null;
 }
 
 function profileVerdict(): ProfileVerdict {
@@ -227,16 +235,25 @@ function profileVerdict(): ProfileVerdict {
   const wallThreshold = threshold ?? VANILLA_PROFILE.wallThreshold;
   const walls = sigWalls ?? wallsForThreshold(wallThreshold);
   const select =
+    sigSelect ??
     observedSelect ??
     (wallThreshold === PATCHED_PROFILE.wallThreshold ? "extreme" : "first");
+  const ceilSelect = sigCeilSelect ?? "first";
   return {
-    profile: { wallThreshold, walls, select },
-    known: threshold !== null || sigWalls !== null || observedSelect !== null,
+    profile: { wallThreshold, walls, select, ceilSelect },
+    known:
+      threshold !== null || sigWalls !== null || sigSelect !== null || observedSelect !== null,
     thresholdSource:
       sigThreshold !== null ? "code" : walkThreshold !== null ? "partition" : null,
     wallsSource: sigWalls !== null ? "code" : threshold !== null ? "threshold" : null,
     selectSource:
-      observedSelect !== null ? "observed" : threshold !== null ? "threshold" : null,
+      sigSelect !== null
+        ? "code"
+        : observedSelect !== null
+          ? "observed"
+          : threshold !== null
+            ? "threshold"
+            : null,
   };
 }
 
@@ -249,7 +266,12 @@ function applyProfile(): void {
   debug.profile = v;
   const p = v.profile;
   const a = activeProfile;
-  if (p.wallThreshold === a.wallThreshold && p.walls === a.walls && p.select === a.select) {
+  if (
+    p.wallThreshold === a.wallThreshold &&
+    p.walls === a.walls &&
+    p.select === a.select &&
+    p.ceilSelect === a.ceilSelect
+  ) {
     return;
   }
   activeProfile = p;
@@ -274,6 +296,7 @@ function rebuildPartition(): void {
   }
   partition = new SpatialPartition(liveSurfaces, {
     select: activeProfile.select,
+    ceilSelect: activeProfile.ceilSelect,
     walls: activeProfile.walls,
     edgeMargin: 1 / worldScale,
   });
@@ -617,7 +640,7 @@ function runProbe(): void {
   const p = activeProfile;
   const key =
     `${staticKey}:${partition.boundary}:${worldScale}:` +
-    `${p.wallThreshold}:${p.walls}:${p.select}`;
+    `${p.wallThreshold}:${p.walls}:${p.select}:${p.ceilSelect}`;
   if (key === probedKey) {
     if (!probePool.busy) hud.setProbeBusy(false);
     return;
@@ -635,6 +658,7 @@ function runProbe(): void {
     sessionProbeOptions({
       worldScale,
       select: p.select,
+      ceilSelect: p.ceilSelect,
       walls: p.walls,
       boundary: partition.boundary,
     }),
@@ -839,7 +863,8 @@ const client = new LiveClient(bridgeUrl, {
     if (
       (sigWalls !== null && sig.walls !== null && sig.walls !== sigWalls) ||
       (sigThreshold !== null && sig.wallThreshold !== null &&
-        sig.wallThreshold !== sigThreshold)
+        sig.wallThreshold !== sigThreshold) ||
+      (sigSelect !== null && sig.floorSelect !== null && sig.floorSelect !== sigSelect)
     ) {
       // Different code than before: a different ROM. What the oracle observed
       // about the old one no longer applies.
@@ -848,6 +873,8 @@ const client = new LiveClient(bridgeUrl, {
     }
     sigWalls = sig.walls;
     sigThreshold = sig.wallThreshold;
+    sigSelect = sig.floorSelect;
+    sigCeilSelect = sig.ceilSelect;
     const snap = readPoolFromRdram(bytes);
     if (snap) {
       const surfaces = parseSurfacePool(
@@ -1032,6 +1059,8 @@ function browseRom(): void {
   // The engine and the scale, as the ROM's code has them.
   sigWalls = info.signatures.walls;
   sigThreshold = info.signatures.wallThreshold;
+  sigSelect = info.signatures.floorSelect;
+  sigCeilSelect = info.signatures.ceilSelect;
   walkThreshold = null;
   observedSelect = null;
   selectCandidate = null;
@@ -1168,6 +1197,11 @@ function syncRomPanel(): void {
     `collision scale ${info.scale.scale}×` +
       (info.scale.scale === 1 ? "" : " (extended boundaries)"),
     engine,
+    sig.floorSelect === "extreme"
+      ? "floors: the highest one wins (rewritten find_floor)"
+      : sig.floorSelect === null
+        ? "floor rule: not recognised in the code"
+        : "",
     info.starNames ? "" : "star names: not found in this ROM",
   ]
     .filter(Boolean)
@@ -1234,6 +1268,8 @@ function leaveRom(): void {
   levelPlacedFor = "";
   sigWalls = null;
   sigThreshold = null;
+  sigSelect = null;
+  sigCeilSelect = null;
   walkThreshold = null;
   observedSelect = null;
   snapshotSeen = false;

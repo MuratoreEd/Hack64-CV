@@ -41,7 +41,7 @@ export interface ProfileInfo {
   known: boolean;
   thresholdSource: "code" | "partition" | null;
   wallsSource: "code" | "threshold" | null;
-  selectSource: "observed" | "threshold" | null;
+  selectSource: "code" | "observed" | "threshold" | null;
 }
 
 const hex = (a: number): string => (a ? "0x" + (a >>> 0).toString(16) : "none");
@@ -827,7 +827,9 @@ export function createHud(
       profileLine.title =
         `wall threshold ±${p.wallThreshold} (${via(info.thresholdSource)})\n` +
         `wall routine: ${p.walls === "frame" ? "one-sided (Frame)" : "vanilla"}` +
-        ` (${via(info.wallsSource)})`;
+        ` (${via(info.wallsSource)})
+` +
+        `ceiling pick: ${p.ceilSelect === "extreme" ? "lowest" : "first in list"}`;
     },
     setMarioAvailable(available) {
       marioBtn.style.display = available ? "" : "none";

@@ -12,12 +12,17 @@
 //   - add_surface_to_cell loads its wall threshold from two rodata doubles
 //     (±0.01); the patcher rewrites them to ±0.05.
 //
+// Separately from the patcher, find_floor_from_list / find_ceil_from_list are
+// read for their SELECTION rule (selectionRule below): some hacks rewrite the
+// floor loop to keep scanning and take the highest floor instead of the
+// first one in the cell's list.
+//
 // The engine segment is loaded from ROM 0x0F5580 at RAM 0x80378800 (US), so
 // ROM offset r lives at RAM 0x80378800 + (r - 0x0F5580). Anything we don't
 // recognise returns null — a relocated or differently-patched ROM falls back
 // to the partition walk in patchDetect.ts rather than being guessed at.
 
-import type { WallModel } from "./profile";
+import type { FloorSelect, WallModel } from "./profile";
 
 const ENGINE_RAM = 0x80378800;
 const ENGINE_ROM = 0x0f5580;
@@ -51,7 +56,18 @@ export interface PatchSignatures {
   walls: WallModel | null;
   /** The wall threshold in the rodata the game loads, or null. */
   wallThreshold: number | null;
+  /** How find_floor_from_list picks among a cell's floors, or null. */
+  floorSelect: FloorSelect | null;
+  /** How find_ceil_from_list picks among a cell's ceilings, or null. */
+  ceilSelect: FloorSelect | null;
 }
+
+/** Vanilla US find_ceil_from_list / find_floor_from_list. Every hack seen
+ * (31 local ROMs, 2026-12-02) keeps both where they are, rewritten or not. */
+const CEIL_FROM_LIST = 0x80381038;
+const FLOOR_FROM_LIST = 0x8038156c;
+/** lui at, 0xC29C: the -78.0f of the 78-unit buffer both loops test. */
+const LUI_MINUS_78 = 0x3c01c29c;
 
 export function detectPatchSignatures(rdram: Uint8Array): PatchSignatures {
   const view = new DataView(rdram.buffer, rdram.byteOffset, rdram.byteLength);
@@ -101,5 +117,57 @@ export function detectPatchSignatures(rdram: Uint8Array): PatchSignatures {
   else if (alt !== null && alt[0] === 1e-4 && alt[1] === -0.01) wallThreshold = null;
   else if (is(main, 0.01)) wallThreshold = 0.01;
 
-  return { walls, wallThreshold };
+  const select = (addr: number): FloorSelect | null => selectionRule(u32, has, addr);
+  return {
+    walls,
+    wallThreshold,
+    floorSelect: select(FLOOR_FROM_LIST),
+    ceilSelect: select(CEIL_FROM_LIST),
+  };
+}
+
+/**
+ * Read a find_*_from_list loop for its selection rule.
+ *
+ * Vanilla tests each surface in the cell's list (containment, then the
+ * 78-unit buffer) and, at the first one that passes, stores it and BRANCHES
+ * OUT of the loop: first in list wins. The rewritten floor loop seen in ten
+ * of the user's hacks (Peach's Ruby, Integration of Fragments, ...) instead
+ * compares each passing height against a running best (a second c.lt.s),
+ * stores the better one and goes ON round the loop: the highest wins.
+ *
+ * So, between the -78.0f load and the loop's backward branch: an
+ * unconditional branch past the loop = "first"; none, with the extra
+ * comparison = "extreme"; anything else = null (not recognised).
+ */
+function selectionRule(
+  u32: (addr: number) => number,
+  has: (addr: number, len: number) => boolean,
+  start: number,
+): FloorSelect | null {
+  if (!has(start, 0x600) || u32(start) >>> 16 !== 0x27bd) return null; // addiu sp, sp, -n
+  let end = start + 4;
+  while (end < start + 0x600 && u32(end) !== 0x03e00008) end += 4; // jr ra
+  let lui = -1;
+  let back = -1;
+  for (let a = start; a < end; a += 4) {
+    const w = u32(a);
+    if (w === LUI_MINUS_78 && lui < 0) lui = a;
+    if (lui >= 0 && w >>> 26 === 0x05 && (w & 0x8000) !== 0) back = a; // bne, backwards
+  }
+  if (lui < 0 || back < 0) return null;
+  let exits = 0;
+  let compares = 0;
+  for (let a = lui; a < back; a += 4) {
+    const w = u32(a);
+    if (w >>> 16 === 0x1000) {
+      // beq zero, zero: where to?
+      const target = a + 4 + (((w & 0xffff) << 16) >> 14);
+      if (target > back) exits++;
+    }
+    if ((w & 0xffe0003f) === 0x4600003c) compares++; // c.lt.s
+  }
+  if (exits > 0) return "first";
+  if (compares >= 2) return "extreme";
+  return null;
 }

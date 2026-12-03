@@ -92,10 +92,13 @@ export interface PartitionOptions {
    * results are identical while candidate counts drop ~10×. Off by default;
    * the probe's bulk workloads (millions of queries) turn it on. */
   accel?: boolean;
-  /** Floor/ceiling selection rule (CollisionProfile.select): "first" = vanilla
-   * first-hit-wins, "extreme" = highest floor / lowest ceiling (ROMs whose
-   * collision patch fixes surface cucking). Defaults to "first". */
+  /** Floor selection rule (CollisionProfile.select): "first" = vanilla
+   * first-hit-wins, "extreme" = highest floor (ROMs whose find_floor fixes
+   * surface cucking). Defaults to "first". */
   select?: FloorSelect;
+  /** Ceiling selection rule (CollisionProfile.ceilSelect): "extreme" =
+   * lowest ceiling. Defaults to "first" — independent of `select`. */
+  ceilSelect?: FloorSelect;
   /** The largest wall-query radius the fine grid is built for. Defaults to
    * WALL_MAX_RADIUS (200), correct for any radius the game itself uses. A
    * caller that only ever queries with a small radius can pass that instead
@@ -151,6 +154,7 @@ export class SpatialPartition {
   readonly numCells: number;
   readonly cellSize: number;
   readonly select: FloorSelect;
+  readonly ceilSelect: FloorSelect;
   readonly walls: WallModel;
   /** Largest wall-query radius the fine grid serves (see wallReach). */
   readonly wallReach: number;
@@ -166,6 +170,7 @@ export class SpatialPartition {
     this.boundary = opts.boundary ?? deriveBoundary(surfaces);
     this.numCells = opts.numCells ?? VANILLA_NUM_CELLS;
     this.select = opts.select ?? "first";
+    this.ceilSelect = opts.ceilSelect ?? "first";
     this.walls = opts.walls ?? "vanilla";
     this.edgeMargin = opts.edgeMargin ?? 1;
     this.wallReach = Math.min(opts.wallReach ?? WALL_REACH, WALL_REACH);
@@ -540,11 +545,11 @@ export class SpatialPartition {
     const dyn = this.dynScratch;
     findCeilFromListInto(
       this.candidates(this.fineDynamic, this.dynamicCells, idx, cxi, czi, "ceilings", x, z),
-      x, y, z, dyn, this.select,
+      x, y, z, dyn, this.ceilSelect,
     );
     findCeilFromListInto(
       this.candidates(this.fineStatic, this.staticCells, idx, cxi, czi, "ceilings", x, z),
-      x, y, z, out, this.select,
+      x, y, z, out, this.ceilSelect,
     );
     if (dyn.height < out.height) {
       out.surface = dyn.surface;

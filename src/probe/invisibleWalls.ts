@@ -149,11 +149,14 @@ export interface ProbeOptions {
    * reachable and the block is the visible solid, not an invisible wall.
    * Defaults to true; set false to see the raw step verdicts. */
   cullInsideSolid?: boolean;
-  /** Floor/ceiling selection rule for the probe's own partition
+  /** Floor selection rule for the probe's own partition
    * (CollisionProfile.select). Must match the running ROM — it decides both
-   * which surfaces queries resolve to and whether floorAbove treats shadowed
+   * which floors queries resolve to and whether floorAbove treats shadowed
    * floors as region-terminating. Defaults to "first" (vanilla). */
   select?: FloorSelect;
+  /** Ceiling selection rule (CollisionProfile.ceilSelect), separate from the
+   * floor rule. Defaults to "first" (vanilla). */
+  ceilSelect?: FloorSelect;
   /** The hack's world→collision scale (1 = vanilla). The lengths above are
    * already divided by it; this is for the one thing that isn't a length — how
    * the engine turns a FRACTIONAL position (a step target a wall push moved)
@@ -418,6 +421,7 @@ export function findInvisibleWalls(
     // misleading here — its keep-names wrappers dwarf the per-query savings.
     accel: opts.accel ?? true,
     select: opts.select ?? "first",
+    ceilSelect: opts.ceilSelect ?? "first",
     walls: opts.walls ?? "vanilla",
     edgeMargin: opts.edgeMargin ?? 1,
     // The probe never queries walls wider than its own push radius, so the

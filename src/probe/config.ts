@@ -13,6 +13,8 @@ import type { FloorSelect, WallModel } from "../collision/profile";
 export interface SessionProbeConfig {
   worldScale: number;
   select: FloorSelect;
+  /** Ceiling rule; absent = "first". */
+  ceilSelect?: FloorSelect;
   walls: WallModel;
   /** Partition boundary, derived per level (never hardcoded). */
   boundary: number;
@@ -28,6 +30,7 @@ export function sessionProbeOptions(c: SessionProbeConfig): ProbeOptions {
     worldScale: c.worldScale,
     boundary: c.boundary,
     select: c.select,
+    ceilSelect: c.ceilSelect ?? "first",
     walls: c.walls,
   };
 }
