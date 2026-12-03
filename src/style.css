@@ -363,6 +363,11 @@ canvas {
   height: 10px;
 }
 
+/* What a sub-toggle means, under it (the moving objects' reach). */
+.hud .hint.sub-hint {
+  margin: 0 0 4px 42px;
+}
+
 /* Inspector panel: shown when an anomaly quad is clicked. */
 .hud .inspector {
   margin: 10px 0 2px;

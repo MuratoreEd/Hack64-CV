@@ -9,6 +9,7 @@ import {
   ANOMALY_KIND_COLOR,
   ANOMALY_KIND_LABEL,
   ANOMALY_KINDS,
+  REACH_COLOR,
 } from "./palette";
 import type { OracleResult } from "../collision/oracle";
 import type { CollisionProfile } from "../collision/profile";
@@ -36,6 +37,9 @@ export interface InspectorInfo {
   /** When the blocking / marched surface is an object's: which object. */
   blockerObject?: string | null;
   sourceObject?: string | null;
+  /** A box of the moving objects' reach layer: blocked at some point of an
+   * object's motion, not right now. */
+  reach?: boolean;
 }
 
 /** Which collision engine the ROM was identified as, and on what evidence. */
@@ -143,6 +147,9 @@ export interface Hud {
   /** How many solid objects the object-collision toggle covers, and what to
    * say about them on hover; null hides the toggle. */
   setObjectCollision(count: number | null, title?: string): void;
+  /** The moving objects' reach layer: how many runs it holds (counted like
+   * the kinds above it), or null to hide its row. */
+  setObjectReach(count: number | null): void;
   /** `pos` null: no Mario line. `posLabel` names what `pos` is ("mario"). */
   setContext(
     level: number,
@@ -517,6 +524,50 @@ export function createHud(
     hud.appendChild(label);
   }
 
+  // Moving objects' reach: a layer, not a kind — it holds walls of both kinds,
+  // made by objects somewhere else along their motion. Its own row and a
+  // line saying what it is, since "walls that aren't there right now" is
+  // easy to misread.
+  let reachColor = REACH_COLOR;
+  const reachLabel = document.createElement("label");
+  reachLabel.className = "sub";
+  reachLabel.title =
+    "Platforms that move, swing or rotate make different invisible walls at every point " +
+    "of their motion, and the solid boxes only show the ones they make right now. This " +
+    "layer keeps every one the viewer has seen so far, so it fills in as they move (give " +
+    "it a cycle or two). A spot an object passes between updates can be missing. Click " +
+    "a faded box to see which object makes it.";
+  const reachCheckbox = document.createElement("input");
+  reachCheckbox.type = "checkbox";
+  reachCheckbox.checked = true;
+  reachCheckbox.addEventListener("change", () => {
+    viewer.setObjectReachVisible(reachCheckbox.checked);
+    reachHint.style.display = reachCheckbox.checked ? "" : "none";
+  });
+  const reachSwatch = document.createElement("input");
+  reachSwatch.type = "color";
+  reachSwatch.className = "swatch";
+  reachSwatch.value = swatchHex(REACH_COLOR);
+  reachSwatch.title = "Overlay color";
+  reachSwatch.addEventListener("input", () => {
+    reachColor = parseInt(reachSwatch.value.slice(1), 16);
+    viewer.setObjectReachColor(reachColor);
+  });
+  const reachName = document.createElement("span");
+  reachName.textContent = "moving objects (all positions)";
+  const reachCount = document.createElement("span");
+  reachCount.className = "count";
+  reachLabel.append(reachCheckbox, reachSwatch, reachName, reachCount);
+  reachLabel.style.display = "none";
+  hud.appendChild(reachLabel);
+  const reachHint = document.createElement("div");
+  reachHint.className = "hint sub-hint";
+  reachHint.textContent =
+    "Faded: walls a moving object makes at other points of its motion, not where it " +
+    "is right now. Fills in as you watch it move.";
+  reachHint.style.display = "none";
+  hud.appendChild(reachHint);
+
   const probeLine = document.createElement("div");
   probeLine.className = "hint";
   probeLine.style.display = "none";
@@ -706,6 +757,12 @@ export function createHud(
     setCounts(counts) {
       for (const kind of ORDER) countEls[kind].textContent = String(counts[kind]);
     },
+    setObjectReach(count) {
+      const show = count !== null && count > 0;
+      reachLabel.style.display = show ? "" : "none";
+      reachHint.style.display = show && reachCheckbox.checked ? "" : "none";
+      reachCount.textContent = show ? String(count) : "";
+    },
     setObjectCollision(count, title = "") {
       objectsLabel.style.display = count === null || count === 0 ? "none" : "";
       objectsCount.textContent = count === null ? "" : String(count);
@@ -796,9 +853,16 @@ export function createHud(
         return;
       }
       inspector.style.display = "block";
-      inspector.style.borderLeftColor = swatchHex(ANOMALY_KIND_COLOR[info.kind]);
-      inspTitle.textContent = ANOMALY_KIND_LABEL[info.kind];
+      inspector.style.borderLeftColor = swatchHex(
+        info.reach ? reachColor : ANOMALY_KIND_COLOR[info.kind],
+      );
+      inspTitle.textContent = info.reach
+        ? `moving object · ${ANOMALY_KIND_LABEL[info.kind]}`
+        : ANOMALY_KIND_LABEL[info.kind];
       const lines: string[] = [];
+      if (info.reach) {
+        lines.push("Not blocked right now: an object blocks here at another point of its motion.");
+      }
       const c = info.cells;
       if (c) {
         // The clicked box's own numbers: every cell in it has this interval.

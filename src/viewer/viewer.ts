@@ -12,7 +12,7 @@ import type {
   InvisibleWallSegment,
   InvisibleWallKind,
 } from "../probe/invisibleWalls";
-import { ANOMALY_KIND_COLOR, ANOMALY_KINDS } from "./palette";
+import { ANOMALY_KIND_COLOR, ANOMALY_KINDS, REACH_COLOR } from "./palette";
 import type { LevelFog, LevelModel } from "../gfx/level";
 import type { GfxBatch, WrapMode } from "../gfx/f3d";
 import type { SkyboxImage } from "../gfx/skybox";
@@ -168,6 +168,15 @@ export class Viewer {
   // integer column physically sits (columnSpan).
   private anomalyScale = 1;
   private anomalyHighlight: THREE.Mesh | null = null;
+  // Moving objects' reach (objects/objectReach.ts): every cell a moving
+  // object has blocked at some point of its motion and isn't blocking now.
+  // One faded mesh under the anomaly boxes, inside the anomaly group so the
+  // "Invisible walls" switch hides it too; picked only where no real box is.
+  private reachMesh: THREE.Mesh | null = null;
+  private reachSegs: InvisibleWallSegment[] = [];
+  private reachBoxes: AnomalyBox[] = [];
+  private reachVisible = true;
+  private reachColor = REACH_COLOR;
   private raycaster = new THREE.Raycaster();
   private pointerDown: { x: number; y: number } | null = null;
   /** Called on a click that hits (or misses) an anomaly quad. */
@@ -778,6 +787,57 @@ export class Viewer {
     }
   }
 
+  /** The moving objects' reach layer (see reachMesh). */
+  setObjectReach(segments: InvisibleWallSegment[]): void {
+    if (this.reachMesh) {
+      this.anomalyGroup.remove(this.reachMesh);
+      this.reachMesh.geometry.dispose();
+      (this.reachMesh.material as THREE.Material).dispose();
+      this.reachMesh = null;
+    }
+    this.reachSegs = [];
+    this.reachBoxes = [];
+    this.needsRender = true;
+    if (segments.length === 0) return;
+    const chunks: number[][] = [];
+    let total = 0;
+    for (const s of segments) {
+      const q = this.segmentBoxes(s, this.reachBoxes);
+      chunks.push(q);
+      total += q.length;
+      for (let i = 0; i < q.length / 108; i++) this.reachSegs.push(s);
+    }
+    const positions = new Float32Array(total);
+    let p = 0;
+    for (const q of chunks) for (let k = 0; k < q.length; k++) positions[p++] = q[k];
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.MeshBasicMaterial({
+      color: this.reachColor,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      fog: false,
+    });
+    this.reachMesh = new THREE.Mesh(geo, mat);
+    this.reachMesh.renderOrder = 1; // under the boxes that block right now
+    this.reachMesh.visible = this.reachVisible;
+    this.anomalyGroup.add(this.reachMesh);
+  }
+
+  setObjectReachVisible(visible: boolean): void {
+    this.reachVisible = visible;
+    if (this.reachMesh) this.reachMesh.visible = visible;
+    this.needsRender = true;
+  }
+
+  setObjectReachColor(color: number): void {
+    this.reachColor = color;
+    if (this.reachMesh) (this.reachMesh.material as THREE.MeshBasicMaterial).color.setHex(color);
+    this.needsRender = true;
+  }
+
   setAnomaliesVisible(visible: boolean): void {
     this.anomalyGroup.visible = visible;
     this.needsRender = true;
@@ -819,6 +879,17 @@ export class Viewer {
       ? [...this.anomalyMeshes.values()].filter((m) => m.visible)
       : [];
     const hit = this.raycaster.intersectObjects(meshes, false)[0];
+    // Nothing blocking now under the cursor: try the moving objects' reach.
+    if (!hit && this.anomalyGroup.visible && this.reachMesh?.visible) {
+      const r = this.raycaster.intersectObject(this.reachMesh, false)[0];
+      if (r?.faceIndex != null) {
+        const i = Math.floor(r.faceIndex / 12);
+        const seg = this.reachSegs[i] ?? null;
+        this.highlightSegment(seg);
+        this.onAnomalyPick(seg, this.reachBoxes[i] ?? null);
+        return;
+      }
+    }
     const faceIndex = hit?.faceIndex;
     if (faceIndex == null) {
       this.highlightSegment(null);

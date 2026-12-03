@@ -70,6 +70,7 @@ import {
 } from "./objects/collectibles";
 import { readLevelObjects } from "./objects/levelScript";
 import { SolidTracker } from "./objects/solidTracker";
+import { ObjectReach } from "./objects/objectReach";
 import { readStarNames, type StarNames } from "./objects/starNames";
 import type { ObjectRecord, ObjectsMessage, Vec3 } from "./net/protocol";
 import type { JumpItem, RomPanelInfo } from "./viewer/hud";
@@ -176,6 +177,7 @@ viewer.onAnomalyPick = (seg, box) => {
     sourceKind: source?.kind ?? null,
     blockerObject: objectName(blocker),
     sourceObject: objectName(source),
+    reach: reachSegments.has(seg),
   });
 };
 
@@ -757,8 +759,26 @@ interface GroupResult {
   region: ProbeRegion;
   segments: InvisibleWallSegment[];
 }
-/** Results of the current level probe's key, by group key… */
+/** Results of the current level probe's key, by group key (the group's exact
+ * surfaces). Kept after a group moves on, not just while it's there: most
+ * moving objects come back to the same poses (an angle advancing by a
+ * constant step, a timer-driven swing), and a pose seen before is shown at
+ * once instead of re-probed. Least recently used goes first once the cached
+ * results hold GROUP_CACHE_COLUMNS cells… */
 const groupResults = new Map<string, GroupResult>();
+let groupCacheColumns = 0;
+const GROUP_CACHE_COLUMNS = 2_000_000;
+const resultColumns = (r: GroupResult): number =>
+  1 + r.segments.reduce((n, s) => n + s.columns.length, 0);
+/** How the cache does, per set of objects: moves seen, how many of them were
+ * to a pose already probed, and probes run. On the debug hook. */
+const groupCacheStats = new Map<string, { moves: number; hits: number; probes: number }>();
+const groupPrevKey = new Map<string, string>();
+/** When each set of objects was last sent to the probe (fair turns). */
+const groupProbedAt = new Map<string, number>();
+/** Every cell moving objects have blocked, by group (objects/objectReach.ts). */
+const objectReach = new ObjectReach();
+let reachVersion = 0;
 /** …and the latest for each set of objects, which stands in while a group
  * that moved is re-probed. */
 const groupLatest = new Map<string, GroupResult>();
@@ -768,6 +788,8 @@ let staticResultKey = "";
 /** What the overlay on screen was composed from. */
 let shownFrom: unknown[] = [];
 let pickedSegment: InvisibleWallSegment | null = null;
+/** The reach layer's segments on screen, to tell a pick of one apart. */
+let reachSegments = new Set<InvisibleWallSegment>();
 let sineCache: { from: Uint8Array; table: Float32Array } | null = null;
 const objectProbePool = new ProbePool(
   () => new Worker(new URL("./probe/worker.ts", import.meta.url), { type: "module" }),
@@ -940,6 +962,16 @@ function updateObjectGroups(): void {
           owners: group.owners.join(","),
         }))
       : [];
+  for (const g of objectGroupsNow) {
+    const prev = groupPrevKey.get(g.owners);
+    if (prev !== undefined && prev !== g.key) {
+      let s = groupCacheStats.get(g.owners);
+      if (!s) groupCacheStats.set(g.owners, (s = { moves: 0, hits: 0, probes: 0 }));
+      s.moves++;
+      if (groupResults.has(g.key)) s.hits++;
+    }
+    groupPrevKey.set(g.owners, g.key);
+  }
   debug.objectGroups = objectGroupsNow;
   pumpObjectProbe();
   showProbe();
@@ -952,26 +984,56 @@ function pumpObjectProbe(): void {
     // Another level, engine or scale: every object result is void.
     objectProbePool.cancel();
     groupResults.clear();
+    groupCacheColumns = 0;
     groupLatest.clear();
+    groupCacheStats.clear();
+    groupPrevKey.clear();
+    groupProbedAt.clear();
+    objectReach.clear();
+    reachVersion++;
     groupsFor = probedKey;
   }
   if (probedKey === "" || objectProbePool.busy) return;
-  const next = objectGroupsNow.find((g) => !groupResults.has(g.key));
+  // Of the groups with no result for where they are now, the one that has
+  // waited longest: a group that never stops moving would otherwise keep
+  // the pool to itself and leave every other group stale.
+  let next: ObjectGroupNow | undefined;
+  for (const g of objectGroupsNow) {
+    if (groupResults.has(g.key)) continue;
+    if (!next || (groupProbedAt.get(g.owners) ?? 0) < (groupProbedAt.get(next.owners) ?? 0)) next = g;
+  }
   const opts = levelProbeOptions();
   if (!next || !opts) return;
   const statics = staticSurfaces();
   const regions = [next.group.region];
   const forKey = probedKey;
+  groupProbedAt.set(next.owners, performance.now());
   const done = (segments: InvisibleWallSegment[]): void => {
     if (forKey !== probedKey) return;
     const r: GroupResult = { region: next.group.region, segments };
     groupResults.set(next.key, r);
+    groupCacheColumns += resultColumns(r);
     groupLatest.set(next.owners, r);
-    // Keep only what the objects on screen can still use.
-    const keys = new Set(objectGroupsNow.map((g) => g.key));
+    const s = groupCacheStats.get(next.owners) ?? { moves: 0, hits: 0, probes: 0 };
+    s.probes++;
+    groupCacheStats.set(next.owners, s);
+    objectReach.add(next.owners, segments);
+    reachVersion++;
+    // Over budget: the least recently used results go, never one in use.
+    const inUse = new Set(objectGroupsNow.map((g) => g.key));
+    for (const [k, old] of groupResults) {
+      if (groupCacheColumns <= GROUP_CACHE_COLUMNS) break;
+      if (inUse.has(k)) continue;
+      groupResults.delete(k);
+      groupCacheColumns -= resultColumns(old);
+    }
     const owners = new Set(objectGroupsNow.map((g) => g.owners));
-    for (const k of groupResults.keys()) if (!keys.has(k)) groupResults.delete(k);
     for (const k of groupLatest.keys()) if (!owners.has(k)) groupLatest.delete(k);
+    debug.objectCache = {
+      entries: groupResults.size,
+      columns: groupCacheColumns,
+      groups: Object.fromEntries(groupCacheStats),
+    };
     showProbe();
     pumpObjectProbe();
   };
@@ -998,10 +1060,15 @@ function showProbe(): void {
   if (!base || staticResultKey !== probedKey) return;
   const used: GroupResult[] = [];
   for (const g of objectGroupsNow) {
-    const r = groupResults.get(g.key) ?? groupLatest.get(g.owners);
+    let r = groupResults.get(g.key);
+    if (r) {
+      // Recently used: to the back of the eviction queue.
+      groupResults.delete(g.key);
+      groupResults.set(g.key, r);
+    } else r = groupLatest.get(g.owners);
     if (r && !used.includes(r)) used.push(r);
   }
-  const from = [base, ...used];
+  const from = [base, reachVersion, objectCollisionOn, ...used];
   if (from.length === shownFrom.length && from.every((x, i) => x === shownFrom[i])) return;
   shownFrom = from;
   const segments = used.length
@@ -1009,9 +1076,20 @@ function showProbe(): void {
     : base.segments;
   const result: ProbeResult = { ...base, segments };
   viewer.setAnomalies(segments, probedScale);
+  // Where moving objects block at other points of their motion: the groups
+  // whose objects are all still here and solid.
+  const solidOwners = new Set(objectSurfaces.map((s) => String(s.object >>> 0)));
+  const reach = objectCollisionOn
+    ? objectReach.view((owners) => owners.split(",").every((o) => solidOwners.has(o)), segments)
+    : [];
+  reachSegments = new Set(reach);
+  viewer.setObjectReach(reach);
+  hud.setObjectReach(reach.length || null);
+  debug.objectReach = reach;
   // A pick that is still on screen stays picked (objects re-probe often).
-  if (pickedSegment && segments.includes(pickedSegment)) viewer.highlightSegment(pickedSegment);
-  else {
+  if (pickedSegment && (segments.includes(pickedSegment) || reachSegments.has(pickedSegment))) {
+    viewer.highlightSegment(pickedSegment);
+  } else {
     pickedSegment = null;
     hud.setInspector(null);
   }
