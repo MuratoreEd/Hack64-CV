@@ -351,6 +351,17 @@ canvas {
   color: #f87171;
 }
 
+/* Under "Object collision": its walls are probed only while the game is paused. */
+.hud .hint.object-walls {
+  margin: 0 0 6px 22px;
+  /* Wrap at the panel's width instead of widening it. */
+  width: 0;
+  min-width: calc(100% - 22px);
+}
+.hud .hint.object-walls.active {
+  color: #f5b342;
+}
+
 /* Per-kind anomaly sub-toggles, indented under the master "Invisible walls". */
 .hud label.sub {
   margin: 2px 0 2px 20px;
@@ -361,11 +372,6 @@ canvas {
 .hud label.sub .swatch {
   width: 10px;
   height: 10px;
-}
-
-/* What a sub-toggle means, under it (the moving objects' reach). */
-.hud .hint.sub-hint {
-  margin: 0 0 4px 42px;
 }
 
 /* Inspector panel: shown when an anomaly quad is clicked. */

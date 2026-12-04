@@ -27,9 +27,5 @@ export const ANOMALY_KINDS: InvisibleWallKind[] = [
   "out-of-bounds",
 ];
 
-/** Moving objects' reach: where a moving object blocks Mario at some point
- * of its motion, but not right now. Drawn faded. */
-export const REACH_COLOR = 0xffb02e; // amber
-
 /** Back-compat single color (used where a kind isn't known). */
 export const ANOMALY_COLOR = ANOMALY_KIND_COLOR["exposed-ceiling"];
