@@ -28,6 +28,12 @@ import type { Surface } from "../collision/surface";
 import type { SpatialPartition } from "../collision/partition";
 import type { InvisibleWallSegment } from "./invisibleWalls";
 
+/** How far in front of its face a leaky strip is drawn, past the face's own
+ * unevenness (collision units). Textured models stand up to ~2 units off
+ * their collision (BoB's posts); 3 keeps the strip in front of those too,
+ * still flush to the eye next to Mario's 50-unit radius. */
+export const STRIP_LIFT = 3;
+
 export interface LeakOptions {
   /** Wall-push radius, collision units (world 50 / scale). */
   radius: number;
@@ -298,6 +304,25 @@ export function findWallLeak(
         a[0], a[1], a[2], b[3], b[4], b[5], b[0], b[1], b[2],
       );
     }
+  }
+  // Lift the strip off the face, so it's drawn in front of the wall and not
+  // fighting it for the same depth. The face's other triangles are only
+  // nearly in this wall's plane (whole-number vertices; up to 2 units off,
+  // see coplanarWith), and the strip runs over them: clear the furthest any
+  // of them stands in front of it, then STRIP_LIFT more.
+  let lift = 0;
+  for (let k = 0; k < leakStrip.length; k += 3) {
+    for (const w of face) {
+      const m = w.normal;
+      const behind = -(m.x * leakStrip[k] + m.y * leakStrip[k + 1] + m.z * leakStrip[k + 2] + w.originOffset);
+      if (behind > lift) lift = behind;
+    }
+  }
+  lift = Math.min(lift, 3) + STRIP_LIFT;
+  for (let k = 0; k < leakStrip.length; k += 3) {
+    leakStrip[k] += n.x * lift;
+    leakStrip[k + 1] += n.y * lift;
+    leakStrip[k + 2] += n.z * lift;
   }
   return {
     x0: endX,

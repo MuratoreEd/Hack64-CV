@@ -3,7 +3,7 @@ import { makeSurface } from "../collision/geometry";
 import { SpatialPartition } from "../collision/partition";
 import type { Surface } from "../collision/surface";
 import { findInvisibleWalls } from "./invisibleWalls";
-import { findWallLeak } from "./leakyWalls";
+import { findWallLeak, STRIP_LIFT } from "./leakyWalls";
 
 type P = [number, number];
 
@@ -107,8 +107,16 @@ describe("findWallLeak", () => {
     const tz = n.x;
     for (let k = 0; k < q.length; k += 3) {
       const [x, y, z] = [q[k], q[k + 1], q[k + 2]];
-      // On the wall's plane…
-      expect(Math.abs(n.x * x + n.y * y + n.z * z + wall.originOffset)).toBeLessThan(0.01);
+      // Just in front of the wall (lifted clear of it, so it doesn't fight
+      // the wall for depth)…
+      const off = n.x * x + n.y * y + n.z * z + wall.originOffset;
+      expect(off).toBeGreaterThanOrEqual(STRIP_LIFT - 0.01);
+      expect(off).toBeLessThan(STRIP_LIFT + 3);
+      // …and in front of every triangle of the face it runs over.
+      for (const w of p.end) {
+        const m = w.normal;
+        expect(m.x * x + m.y * y + m.z * z + w.originOffset).toBeGreaterThan(0.5);
+      }
       // …within its heights, at the +X end, and no more than the strip's width in.
       expect(y).toBeGreaterThanOrEqual(leak.yLow - 0.01);
       expect(y).toBeLessThanOrEqual(leak.yHigh + 0.01);
