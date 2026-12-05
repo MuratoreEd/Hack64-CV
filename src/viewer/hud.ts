@@ -39,6 +39,8 @@ export interface InspectorInfo {
   sourceObject?: string | null;
   /** leaky-wall: how far past the push radius Mario's centre gets (world). */
   leakDepth?: number;
+  /** leaky-wall: how much of the face the strip covers, 0..1. */
+  leakShare?: number;
 }
 
 /** Which collision engine the ROM was identified as, and on what evidence. */
@@ -117,6 +119,8 @@ export interface HudCallbacks {
   onRomSelect?(level: number, area: number | null, act: number): void;
   /** Object collision switched on or off (shown, and probed). */
   onObjectCollision?(on: boolean): void;
+  /** Show the mild leaky edges too (see setMildLeaks). */
+  onMildLeaks?(on: boolean): void;
 }
 
 /** The ROM panel: which ROM is open and, while browsing it, the pickers. */
@@ -149,6 +153,9 @@ export interface Hud {
   /** Where the objects' invisible walls stand (null: no objects, or their
    * collision is off). `rom`: a ROM's objects, which never move. */
   setObjectWalls(state: "moving" | "scanning" | "done" | null, rom: boolean): void;
+  /** How many leaky edges are mild (their strip covers under a third of the
+   * face); 0 hides the option. */
+  setMildLeaks(count: number): void;
   /** `pos` null: no Mario line. `posLabel` names what `pos` is ("mario"). */
   setContext(
     level: number,
@@ -540,6 +547,28 @@ export function createHud(
     hud.appendChild(label);
   }
 
+  // Leaky edges come in two strengths: the strip over most of a narrow post
+  // (the kind that wrecks a wall kick) and the soft end of a long wall
+  // (every rotated block has those). Only the first by default.
+  const mildLabel = document.createElement("label");
+  mildLabel.className = "sub sub2";
+  const mildCheckbox = document.createElement("input");
+  mildCheckbox.type = "checkbox";
+  mildCheckbox.checked = false;
+  mildCheckbox.addEventListener("change", () => callbacks.onMildLeaks?.(mildCheckbox.checked));
+  const mildName = document.createElement("span");
+  mildName.textContent = "include mild ones";
+  const mildCount = document.createElement("span");
+  mildCount.className = "count";
+  mildLabel.title =
+    "Mild: the leaky strip covers less than a third of the face, like the soft end " +
+    "of a long diagonal wall. Hidden by default; the bad ones are narrow faces " +
+    "(posts, thin walls) where most of the face leaks.";
+  mildLabel.append(mildCheckbox, mildName, mildCount);
+  mildLabel.style.display = "none";
+  hud.appendChild(mildLabel);
+  let mildTotal = 0;
+
   const probeLine = document.createElement("div");
   probeLine.className = "hint";
   probeLine.style.display = "none";
@@ -744,6 +773,11 @@ export function createHud(
       objectsCount.textContent = count === null ? "" : String(count);
       objectsLabel.title = title;
     },
+    setMildLeaks(count) {
+      mildTotal = count;
+      mildLabel.style.display = count > 0 ? "" : "none";
+      mildCount.textContent = mildCheckbox.checked ? `${count}` : `${count} hidden`;
+    },
     setObjectWalls(state, rom) {
       let text = "";
       if (rom) {
@@ -810,6 +844,7 @@ export function createHud(
         probeLabel.style.display = "none";
         probeLine.style.display = "none";
         for (const k of ANOMALY_KINDS) kindLabels[k].style.display = "none";
+        mildLabel.style.display = "none";
         inspector.style.display = "none";
         return;
       }
@@ -828,6 +863,9 @@ export function createHud(
         kindCountEls[k].textContent = String(counts[k]);
         kindLabels[k].style.display = counts[k] > 0 ? "" : "none";
       }
+      // Every leak hidden as mild: keep the row, so its option stays in reach.
+      if (mildTotal > 0) kindLabels["leaky-wall"].style.display = "";
+      mildLabel.style.display = mildTotal > 0 ? "" : "none";
       const ms = result.elapsedMs;
       probeLine.textContent =
         `probe: ${ms >= 10000 ? (ms / 1000).toFixed(1) + "s" : ms.toFixed(0) + "ms"}`;
@@ -868,10 +906,21 @@ export function createHud(
             : `wall ${hex(info.blockerAddr)}`,
         );
         lines.push(`wall height ${info.runLow.toFixed(0)} → ${info.runHigh.toFixed(0)}`);
+        const share = info.leakShare;
+        if (share !== undefined) {
+          lines.push(
+            share >= 0.995
+              ? "leaks across the whole face"
+              : `leaks over ${Math.round(share * 100)}% of the face${share < 1 / 3 ? " (mild)" : ""}`,
+          );
+        }
         inspNote.textContent =
           `Mario's centre gets as close as ${closest.toFixed(0)} units to this wall before ` +
           "anything pushes him (a wall should hold him at 50). Holding into it here, he " +
-          "clips in and gets pushed back out, over and over.";
+          "clips in and gets pushed back out, over and over." +
+          (share !== undefined && share < 1 / 3
+            ? " Mild: only the end of a wider face does this, so most of it holds."
+            : "");
         inspNote.style.display = "";
         inspBody.textContent = lines.join("\n");
         inspMore.dataset.topic = info.kind;

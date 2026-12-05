@@ -36,6 +36,60 @@ export interface LeakOptions {
   minDepth?: number;
   /** Only report these columns (a regional run). */
   keep?: (x: number, z: number) => boolean;
+  /** Every wall of the level: the ones in this wall's plane make up the face
+   * it is part of, to measure how much of it the strip covers. Default:
+   * just the wall itself. */
+  walls?: readonly Surface[];
+}
+
+/** The walls in (nearly) the same plane as `wall`, itself included. Two
+ * triangles of one flat face rarely share a plane exactly: their vertices
+ * are whole numbers, so their normals differ in the third decimal. */
+function coplanarWith(wall: Surface, walls: readonly Surface[]): Surface[] {
+  const n = wall.normal;
+  const v = wall.vertices;
+  const cx = (v[0][0] + v[1][0] + v[2][0]) / 3;
+  const cy = (v[0][1] + v[1][1] + v[2][1]) / 3;
+  const cz = (v[0][2] + v[1][2] + v[2][2]) / 3;
+  const out: Surface[] = [];
+  for (const w of walls) {
+    if (w === wall) {
+      out.push(w);
+      continue;
+    }
+    const m = w.normal;
+    if (n.x * m.x + n.y * m.y + n.z * m.z < 0.998) continue;
+    if (Math.abs(m.x * cx + m.y * cy + m.z * cz + w.originOffset) > 2) continue;
+    out.push(w);
+  }
+  return out;
+}
+
+/** How far the face runs from (ex, ez) along (tx, tz) at height y: the union
+ * of the coplanar walls' cross-sections that reaches back to the end. */
+function faceRun(
+  walls: readonly Surface[],
+  y: number,
+  ex: number,
+  ez: number,
+  tx: number,
+  tz: number,
+): number {
+  const spans: [number, number][] = [];
+  for (const w of walls) {
+    const seg = crossSection(w, y);
+    if (!seg) continue;
+    const a = (seg[0] - ex) * tx + (seg[1] - ez) * tz;
+    const b = (seg[2] - ex) * tx + (seg[3] - ez) * tz;
+    spans.push([Math.min(a, b), Math.max(a, b)]);
+  }
+  spans.sort((p, q) => p[0] - q[0]);
+  let end = 0;
+  for (const [a, b] of spans) {
+    if (a > end + 1) break;
+    if (b > end) end = b;
+  }
+  return end;
 }
 
 /** Where a horizontal plane cuts the triangle: a segment in XZ, or null. */
@@ -149,12 +203,18 @@ export function findWallLeak(
   let deepest = 0;
   let endX = 0;
   let endZ = 0;
+  // How wide the strip is along the face, and the largest share of the face
+  // it covers at any height it leaks at.
+  const width = (r * Math.abs(lean)) / Math.abs(wall.xProjection ? hx : hz);
+  let share = 0;
+  let coplanar: Surface[] | null = null;
   for (let k = 0; k < levels; k++) {
     const y = minY + ((k + 0.5) / levels) * (maxY - minY);
     const s = strip(y);
     if (!s) continue;
     endX = s.ex;
     endZ = s.ez;
+    let leaksHere = false;
     // Bounding box of the parallelogram E + [0, reach]·t + [0, r]·h.
     const cx = [s.ex, s.ex + s.tx * s.reach, s.ex + hx * r, s.ex + s.tx * s.reach + hx * r];
     const cz = [s.ez, s.ez + s.tz * s.reach, s.ez + hz * r, s.ez + s.tz * s.reach + hz * r];
@@ -178,6 +238,7 @@ export function findWallLeak(
         // …yet nothing pushes him.
         if (pushed(px, y, pz)) continue;
         samples++;
+        leaksHere = true;
         deepest = Math.max(deepest, r - off);
         const key = `${x},${z}`;
         const lo = Math.max(minY, y - halfBand);
@@ -188,6 +249,11 @@ export function findWallLeak(
           c.yHigh = Math.max(c.yHigh, hi);
         } else cells.set(key, { x, z, yLow: lo, yHigh: hi });
       }
+    }
+    if (leaksHere) {
+      coplanar ??= opts.walls ? coplanarWith(wall, opts.walls) : [wall];
+      const run = faceRun(coplanar, y, s.ex, s.ez, s.tx, s.tz);
+      share = Math.max(share, run > 0 ? Math.min(1, width / run) : 1);
     }
   }
   if (cells.size === 0 || deepest < minDepth) return null;
@@ -205,6 +271,8 @@ export function findWallLeak(
     sourceIndex: wall.index,
     samples,
     leakDepth: deepest,
+    leakWidth: width,
+    leakShare: share,
     columns,
   };
 }

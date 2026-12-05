@@ -125,6 +125,10 @@ const hud = createHud(app, viewer, {
     objectCollisionOn = on;
     updateObjectGroups();
   },
+  onMildLeaks: (on) => {
+    showMildLeaks = on;
+    showProbe();
+  },
 });
 hud.setCounts(viewer.counts);
 
@@ -170,6 +174,7 @@ viewer.onAnomalyPick = (seg, box) => {
     runHigh: seg.yHigh * s,
     standY: seg.yBase * s,
     leakDepth: seg.leakDepth === undefined ? undefined : seg.leakDepth * s,
+      leakShare: seg.leakShare,
     samples: seg.samples,
     blockerAddr: seg.blockerAddr,
     blockerKind: blocker?.kind ?? null,
@@ -771,6 +776,10 @@ let staticResult: ProbeResult | null = null;
 let staticResultKey = "";
 /** What the overlay on screen was composed from. */
 let shownFrom: unknown[] = [];
+/** Leaky edges whose strip covers less of the face than this are mild:
+ * hidden unless asked for (the HUD's "include mild ones"). */
+const MILD_LEAK_SHARE = 1 / 3;
+let showMildLeaks = false;
 let pickedSegment: InvisibleWallSegment | null = null;
 let sineCache: { from: Uint8Array; table: Float32Array } | null = null;
 const objectProbePool = new ProbePool(
@@ -1036,22 +1045,28 @@ function showProbe(): void {
     const r = groupResults.get(g.key);
     if (r && !used.includes(r)) used.push(r);
   }
-  const from = [base, ...used];
+  const from = [base, showMildLeaks, ...used];
   if (from.length === shownFrom.length && from.every((x, i) => x === shownFrom[i])) return;
   shownFrom = from;
   const segments = used.length
     ? spliceRegions(base.segments, used.map((r) => r.region), used.flatMap((r) => r.segments))
     : base.segments;
-  const result: ProbeResult = { ...base, segments };
-  viewer.setAnomalies(segments, probedScale);
+  // Mild leaky edges (the soft end of a long wall) only when asked for.
+  const mild = (s: InvisibleWallSegment): boolean =>
+    s.kind === "leaky-wall" && (s.leakShare ?? 1) < MILD_LEAK_SHARE;
+  const mildCount = segments.filter(mild).length;
+  const shown = showMildLeaks ? segments : segments.filter((s) => !mild(s));
+  hud.setMildLeaks(mildCount);
+  const result: ProbeResult = { ...base, segments: shown };
+  viewer.setAnomalies(shown, probedScale);
   // A pick that is still on screen stays picked.
-  if (pickedSegment && segments.includes(pickedSegment)) viewer.highlightSegment(pickedSegment);
+  if (pickedSegment && shown.includes(pickedSegment)) viewer.highlightSegment(pickedSegment);
   else {
     pickedSegment = null;
     hud.setInspector(null);
   }
   hud.setProbe(result);
-  debug.probe = result;
+  debug.probe = { ...base, segments };
 }
 
 // --- Textured level ----------------------------------------------------------

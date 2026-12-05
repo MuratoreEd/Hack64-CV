@@ -105,6 +105,13 @@ export interface InvisibleWallSegment {
   /** leaky-wall only: how far past where the wall should hold him Mario's
    * centre can get (collision units; the push radius = all the way in). */
   leakDepth?: number;
+  /** leaky-wall only: how wide the strip is along the face (collision
+   * units), and how much of the face it covers (0–1; the face being the
+   * wall and every wall in its plane joined to it). A strip over most of a
+   * narrow post is the bad kind; one at the end of a long wall is a soft
+   * corner. */
+  leakWidth?: number;
+  leakShare?: number;
 }
 
 export interface ProbeOptions {
@@ -693,6 +700,8 @@ export function findInvisibleWalls(
   const airMaxNormalY = opts.airMaxNormalY ?? -0.5;
   const cullInsideSolid = opts.cullInsideSolid ?? true;
   const leakyWalls = opts.leakyWalls ?? true;
+  // Every wall, for how much of a face a leak covers.
+  const allWalls = leakyWalls ? world.filter((w) => w.kind === SurfaceKind.Wall) : [];
   // A pushed step target is fractional; the engine's lookups see the integer
   // column (and height) it converts to, which on a scaled hack is NOT plain
   // truncation. Integer inputs pass through unchanged.
@@ -1356,6 +1365,7 @@ export function findInvisibleWalls(
       if (leakyWalls && surf.kind === SurfaceKind.Wall) {
         const leak = findWallLeak(partition, surf, {
           radius: wallRadius,
+          walls: allWalls,
           keep: regs ? (x, z) => regs.some((r) => inRegion(r, x, z)) : undefined,
         });
         if (leak) segments.push(leak);

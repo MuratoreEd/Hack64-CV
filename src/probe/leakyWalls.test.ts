@@ -88,6 +88,25 @@ describe("findWallLeak", () => {
     }
   });
 
+  it("measures how much of the face the strip covers", () => {
+    // A 72-wide post face at 34°: the strip (~50·tan 34° ≈ 34) is about half.
+    const p = post(34);
+    const all = [...ground(), ...p.all];
+    const partition = new SpatialPartition(all);
+    const leak = p.end.map((w) => findWallLeak(partition, w, { radius: 50, walls: all })).find((l) => l)!;
+    expect(leak.leakShare!).toBeGreaterThan(0.33);
+    expect(leak.leakShare!).toBeLessThan(0.75);
+    // A long wall's free end: the same strip, a small part of the face.
+    const t = (34 * Math.PI) / 180;
+    const pts: P[] = [0, 1, 2, 3, 4].map((i) => [(i - 2) * 120 * Math.cos(t), (i - 2) * 120 * -Math.sin(t)]);
+    const pieces = [0, 1, 2, 3].map((i) => face(pts[i], pts[i + 1], 0, 300, [-100, -200])).flat();
+    const wall = [...ground(), ...pieces];
+    const wp = new SpatialPartition(wall);
+    const ends = pieces.map((w) => findWallLeak(wp, w, { radius: 50, walls: wall })).filter((l) => l);
+    expect(ends.length).toBeGreaterThan(0);
+    for (const l of ends) expect(l!.leakShare!).toBeLessThan(1 / 3);
+  });
+
   it("shows up in the probe as its own kind", () => {
     const p = post(34);
     const result = findInvisibleWalls([...ground(), ...p.all]);

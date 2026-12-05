@@ -636,3 +636,10 @@ canvas {
 .info-panel p {
   margin: 0 0 8px;
 }
+
+/* A sub-option under a kind's toggle (leaky edges: include mild ones). */
+.hud label.sub.sub2 {
+  margin-left: 44px;
+  font-size: 11px;
+  color: #9aa0ad;
+}

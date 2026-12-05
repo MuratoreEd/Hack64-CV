@@ -179,7 +179,12 @@ const ARTICLES: Article[] = [
         heading: "In the viewer",
         paragraphs: [
           "Boxes in front of the wall's leaky end, where Mario's centre can get closer than " +
-            "50 units with nothing pushing him. Clicking one tells you how close he can get.",
+            "50 units with nothing pushing him. Clicking one tells you how close he can get " +
+            "and how much of the face leaks.",
+          "Only the bad ones show by default: faces where the strip covers a third or more " +
+            "of the face, like narrow posts and thin walls. The soft end of a long diagonal " +
+            "wall leaks too, but it is a small part of the face; tick \"include mild ones\" " +
+            "under the leaky row to see those as well.",
         ],
       },
     ],
