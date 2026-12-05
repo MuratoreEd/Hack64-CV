@@ -258,14 +258,55 @@ export function findWallLeak(
   }
   if (cells.size === 0 || deepest < minDepth) return null;
   const columns = [...cells.values()];
+  const yLow = Math.min(...columns.map((c) => c.yLow));
+  const yHigh = Math.max(...columns.map((c) => c.yHigh));
+
+  // The strip on the face: between yLow and yHigh, the part of the face
+  // within `width` of its leaky end. The end runs along a triangle edge, so
+  // between vertex heights it moves linearly; bands cut at those heights (and
+  // a few more, where the face narrows under the strip's width) trace it.
+  const leakStrip: number[] = [];
+  const cuts = [yLow, yHigh, ...ys.filter((y) => y > yLow && y < yHigh)].sort((a, b) => a - b);
+  const eps = 1e-3;
+  // The strip runs on across the face, not just this triangle: from this
+  // wall's end (the face's free end, where it leaks) over every wall in its
+  // plane, as far as the strip is wide or the face goes.
+  coplanar ??= opts.walls ? coplanarWith(wall, opts.walls) : [wall];
+  const face = coplanar;
+  const at = (y: number) => {
+    const s = strip(y);
+    if (!s) return null;
+    const w = Math.min(width, Math.max(s.len, faceRun(face, y, s.ex, s.ez, s.tx, s.tz)));
+    return [s.ex, y, s.ez, s.ex + s.tx * w, y, s.ez + s.tz * w];
+  };
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const [ya, yb] = [cuts[i], cuts[i + 1]];
+    if (yb - ya < eps * 4) continue;
+    const pieces = 4;
+    for (let k = 0; k < pieces; k++) {
+      const y0 = ya + ((yb - ya) * k) / pieces;
+      const y1 = ya + ((yb - ya) * (k + 1)) / pieces;
+      const a = at(k === 0 ? y0 + eps : y0);
+      const b = at(k === pieces - 1 ? y1 - eps : y1);
+      if (!a || !b) continue;
+      // Corners at the band's true heights (the nudge only keeps the cut
+      // off a vertex, where the cross-section degenerates).
+      a[1] = a[4] = y0;
+      b[1] = b[4] = y1;
+      leakStrip.push(
+        a[0], a[1], a[2], a[3], a[4], a[5], b[3], b[4], b[5],
+        a[0], a[1], a[2], b[3], b[4], b[5], b[0], b[1], b[2],
+      );
+    }
+  }
   return {
     x0: endX,
     z0: endZ,
     x1: endX,
     z1: endZ,
     yBase: minY,
-    yLow: Math.min(...columns.map((c) => c.yLow)),
-    yHigh: Math.max(...columns.map((c) => c.yHigh)),
+    yLow,
+    yHigh,
     kind: "leaky-wall",
     blockerAddr: wall.address,
     sourceIndex: wall.index,
@@ -273,6 +314,7 @@ export function findWallLeak(
     leakDepth: deepest,
     leakWidth: width,
     leakShare: share,
+    leakStrip,
     columns,
   };
 }

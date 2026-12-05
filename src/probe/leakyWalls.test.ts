@@ -88,6 +88,35 @@ describe("findWallLeak", () => {
     }
   });
 
+  it("lays the strip on the wall, at its leaky end, no wider than the strip", () => {
+    const p = post(34);
+    const all = [...ground(), ...p.all];
+    const partition = new SpatialPartition(all);
+    const i = p.end.findIndex((w) => findWallLeak(partition, w, { radius: 50, walls: all }));
+    const wall = p.end[i];
+    const leak = findWallLeak(partition, wall, { radius: 50, walls: all })!;
+    const q = leak.leakStrip!;
+    expect(q.length).toBeGreaterThan(0);
+    expect(q.length % 9).toBe(0);
+    const xs = wall.vertices.map((v) => v[0]);
+    const mid = (Math.min(...xs) + Math.max(...xs)) / 2;
+    // Along the face, measured from its +X end.
+    const end = wall.vertices.reduce((a, b) => (b[0] > a[0] ? b : a));
+    const n = wall.normal;
+    const tx = -n.z;
+    const tz = n.x;
+    for (let k = 0; k < q.length; k += 3) {
+      const [x, y, z] = [q[k], q[k + 1], q[k + 2]];
+      // On the wall's plane…
+      expect(Math.abs(n.x * x + n.y * y + n.z * z + wall.originOffset)).toBeLessThan(0.01);
+      // …within its heights, at the +X end, and no more than the strip's width in.
+      expect(y).toBeGreaterThanOrEqual(leak.yLow - 0.01);
+      expect(y).toBeLessThanOrEqual(leak.yHigh + 0.01);
+      expect(x).toBeGreaterThan(mid - 1);
+      expect(Math.abs((x - end[0]) * tx + (z - end[2]) * tz)).toBeLessThanOrEqual(leak.leakWidth! + 0.01);
+    }
+  });
+
   it("measures how much of the face the strip covers", () => {
     // A 72-wide post face at 34°: the strip (~50·tan 34° ≈ 34) is about half.
     const p = post(34);

@@ -112,6 +112,11 @@ export interface InvisibleWallSegment {
    * corner. */
   leakWidth?: number;
   leakShare?: number;
+  /** leaky-wall only: the strip itself, ON the wall: the part of the face
+   * within leakWidth of its leaky end, over the heights it leaks at. A flat
+   * triangle list (x, y, z per corner, collision units), for drawing the
+   * strip on the wall rather than the cells in front of it. */
+  leakStrip?: number[];
 }
 
 export interface ProbeOptions {

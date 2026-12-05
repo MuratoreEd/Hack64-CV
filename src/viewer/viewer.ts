@@ -159,7 +159,12 @@ export class Viewer {
   private anomalySegsByKind = new Map<InvisibleWallKind, InvisibleWallSegment[]>();
   // Parallel to anomalySegsByKind: the cells + interval each box covers, so a
   // pick can report the clicked column's own numbers, not a segment's union.
-  private anomalyBoxesByKind = new Map<InvisibleWallKind, AnomalyBox[]>();
+  private anomalyBoxesByKind = new Map<InvisibleWallKind, (AnomalyBox | null)[]>();
+  // Leaky walls drawn as the strip on the wall itself (true, the default) or
+  // as the cells in front of it Mario's centre reaches (false). The last
+  // anomaly set is kept so switching redraws it.
+  private leakyFlat = true;
+  private lastAnomalies: InvisibleWallSegment[] = [];
   private anomalyKindVisible = new Map<InvisibleWallKind, boolean>();
   // User-chosen overlay color per kind (HUD color pickers), overriding the
   // palette default; persists across anomaly rebuilds.
@@ -168,6 +173,9 @@ export class Viewer {
   // integer column physically sits (columnSpan).
   private anomalyScale = 1;
   private anomalyHighlight: THREE.Mesh | null = null;
+  private highlightedSegment: InvisibleWallSegment | null = null;
+  // Per kind: the first triangle of each pick item (see setAnomalies).
+  private anomalyItemStart = new Map<InvisibleWallKind, number[]>();
   private raycaster = new THREE.Raycaster();
   private pointerDown: { x: number; y: number } | null = null;
   /** Called on a click that hits (or misses) an anomaly quad. */
@@ -717,6 +725,39 @@ export class Viewer {
     return out;
   }
 
+  /** The triangles one segment draws as: its boxes (12 triangles a box, one
+   * AnomalyBox each), or, for a leaky wall in flat mode, its strip on the
+   * wall (2 triangles a band, no boxes). `per` = triangles per pick item. */
+  private segmentShape(
+    s: InvisibleWallSegment,
+    boxes?: (AnomalyBox | null)[],
+  ): { positions: number[]; per: number } {
+    if (this.leakyFlat && s.kind === "leaky-wall" && s.leakStrip && s.leakStrip.length > 0) {
+      const zs = this.zFlip ? -1 : 1;
+      const q = s.leakStrip;
+      const positions = new Array<number>(q.length);
+      for (let i = 0; i < q.length; i += 3) {
+        positions[i] = q[i];
+        positions[i + 1] = q[i + 1];
+        positions[i + 2] = q[i + 2] * zs;
+      }
+      // One pick item for the whole strip: a click anywhere on it is the wall.
+      boxes?.push(null);
+      return { positions, per: positions.length / 9 };
+    }
+    return { positions: this.segmentBoxes(s, boxes as AnomalyBox[] | undefined), per: 12 };
+  }
+
+  /** Draw leaky walls as the strip on the wall (true) or as the cells in
+   * front of it (false), and redraw what's on screen that way. */
+  setLeakyFlat(flat: boolean): void {
+    if (flat === this.leakyFlat) return;
+    this.leakyFlat = flat;
+    const picked = this.highlightedSegment;
+    this.setAnomalies(this.lastAnomalies, this.anomalyScale);
+    if (picked && this.lastAnomalies.includes(picked)) this.highlightSegment(picked);
+  }
+
   /** Render probe anomalies as glowing unit columns — one box per blocked
    * cell (adjacent equal-height cells fused, union unchanged), colored by
    * kind. One mesh (one draw call) per kind regardless of how many boxes it
@@ -724,6 +765,7 @@ export class Viewer {
    * clear. */
   setAnomalies(segments: InvisibleWallSegment[], worldScale = 1): void {
     this.anomalyScale = worldScale;
+    this.lastAnomalies = segments;
     for (const mesh of this.anomalyMeshes.values()) {
       this.anomalyGroup.remove(mesh);
       mesh.geometry.dispose();
@@ -732,6 +774,7 @@ export class Viewer {
     this.anomalyMeshes.clear();
     this.anomalySegsByKind.clear();
     this.anomalyBoxesByKind.clear();
+    this.anomalyItemStart.clear();
     this.highlightSegment(null);
     this.needsRender = true;
     if (segments.length === 0) return;
@@ -744,17 +787,22 @@ export class Viewer {
     }
 
     for (const [kind, segs] of byKind) {
-      // One owning segment per box (not per segment) so a raycast face can
-      // map straight back to it — a segment now contributes many boxes.
+      // One owning segment per pick item (a box, or a whole leaky strip),
+      // and the triangle each item starts at, so a raycast face maps
+      // straight back to it — a segment contributes many boxes.
       const chunks: number[][] = [];
       const boxSegs: InvisibleWallSegment[] = [];
-      const boxes: AnomalyBox[] = [];
+      const boxes: (AnomalyBox | null)[] = [];
+      const starts: number[] = [];
       let total = 0;
       for (const s of segs) {
-        const q = this.segmentBoxes(s, boxes);
+        const { positions: q, per } = this.segmentShape(s, boxes);
         chunks.push(q);
+        for (let i = 0; i < q.length / 9 / per; i++) {
+          starts.push(total / 9 + i * per);
+          boxSegs.push(s);
+        }
         total += q.length;
-        for (let i = 0; i < q.length / 108; i++) boxSegs.push(s);
       }
       const positions = new Float32Array(total);
       let p = 0;
@@ -769,8 +817,14 @@ export class Viewer {
         depthWrite: false,
         fog: false, // overlays must stay legible with game fog on
       });
+      // Strips lie on the wall: pull them toward the camera so they win
+      // against the collision mesh drawn in the same plane.
+      mat.polygonOffset = true;
+      mat.polygonOffsetFactor = -2;
+      mat.polygonOffsetUnits = -4;
       const mesh = new THREE.Mesh(geo, mat);
       mesh.visible = this.anomalyKindVisible.get(kind) ?? true;
+      this.anomalyItemStart.set(kind, starts);
       this.anomalyMeshes.set(kind, mesh);
       this.anomalySegsByKind.set(kind, boxSegs);
       this.anomalyBoxesByKind.set(kind, boxes);
@@ -825,12 +879,20 @@ export class Viewer {
       this.onAnomalyPick(null, null);
       return;
     }
-    // Twelve triangles per box; anomalySegsByKind has one entry per box (in
-    // the same emission order), so faceIndex/12 indexes straight into it.
+    // anomalyItemStart holds the first triangle of each pick item (box or
+    // strip) in emission order: the last one at or before the hit face.
     let kind: InvisibleWallKind | null = null;
     for (const [k, m] of this.anomalyMeshes) if (m === hit.object) kind = k;
     if (!kind) return;
-    const boxIndex = Math.floor(faceIndex / 12);
+    const starts = this.anomalyItemStart.get(kind) ?? [];
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= faceIndex) lo = mid;
+      else hi = mid - 1;
+    }
+    const boxIndex = lo;
     const seg = this.anomalySegsByKind.get(kind)?.[boxIndex];
     const box = this.anomalyBoxesByKind.get(kind)?.[boxIndex];
     this.highlightSegment(seg ?? null);
@@ -845,11 +907,12 @@ export class Viewer {
       this.anomalyHighlight = null;
       this.needsRender = true;
     }
+    this.highlightedSegment = seg;
     if (!seg) return;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute(
       "position",
-      new THREE.BufferAttribute(new Float32Array(this.segmentBoxes(seg)), 3),
+      new THREE.BufferAttribute(new Float32Array(this.segmentShape(seg).positions), 3),
     );
     const mat = new THREE.MeshBasicMaterial({
       color: 0xffffff,

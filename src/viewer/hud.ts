@@ -547,6 +547,45 @@ export function createHud(
     hud.appendChild(label);
   }
 
+  // Leaky edges drawn as the strip on the wall to stay off (2D, default) or
+  // as the exact cells in front of it Mario's centre reaches (3D).
+  const LEAKY_VIEW_KEY = "ivw.leaky.view";
+  const leakyViewLabel = document.createElement("div");
+  leakyViewLabel.className = "sub sub2 view-switch";
+  const leakyViewName = document.createElement("span");
+  leakyViewName.textContent = "show as";
+  const leakyViewBtns = (["2d", "3d"] as const).map((mode) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = mode === "2d" ? "2D" : "3D";
+    b.title =
+      mode === "2d"
+        ? "The strip of the wall itself to stay off: where holding into it lets Mario clip in."
+        : "The exact cells in front of the wall where Mario's centre gets in unpushed.";
+    b.addEventListener("click", () => setLeakyView(mode));
+    return b;
+  });
+  const setLeakyView = (mode: "2d" | "3d"): void => {
+    leakyViewBtns[0].classList.toggle("on", mode === "2d");
+    leakyViewBtns[1].classList.toggle("on", mode === "3d");
+    try {
+      localStorage.setItem(LEAKY_VIEW_KEY, mode);
+    } catch {
+      /* private mode: the choice just isn't remembered */
+    }
+    viewer.setLeakyFlat(mode === "2d");
+  };
+  leakyViewLabel.append(leakyViewName, ...leakyViewBtns);
+  leakyViewLabel.style.display = "none";
+  hud.appendChild(leakyViewLabel);
+  let storedLeakyView: string | null = null;
+  try {
+    storedLeakyView = localStorage.getItem(LEAKY_VIEW_KEY);
+  } catch {
+    /* ignore */
+  }
+  setLeakyView(storedLeakyView === "3d" ? "3d" : "2d");
+
   // Leaky edges come in two strengths: the strip over most of a narrow post
   // (the kind that wrecks a wall kick) and the soft end of a long wall
   // (every rotated block has those). Only the first by default.
@@ -845,6 +884,7 @@ export function createHud(
         probeLine.style.display = "none";
         for (const k of ANOMALY_KINDS) kindLabels[k].style.display = "none";
         mildLabel.style.display = "none";
+        leakyViewLabel.style.display = "none";
         inspector.style.display = "none";
         return;
       }
@@ -866,6 +906,7 @@ export function createHud(
       // Every leak hidden as mild: keep the row, so its option stays in reach.
       if (mildTotal > 0) kindLabels["leaky-wall"].style.display = "";
       mildLabel.style.display = mildTotal > 0 ? "" : "none";
+      leakyViewLabel.style.display = kindLabels["leaky-wall"].style.display;
       const ms = result.elapsedMs;
       probeLine.textContent =
         `probe: ${ms >= 10000 ? (ms / 1000).toFixed(1) + "s" : ms.toFixed(0) + "ms"}`;

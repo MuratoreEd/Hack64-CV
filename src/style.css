@@ -643,3 +643,35 @@ canvas {
   font-size: 11px;
   color: #9aa0ad;
 }
+
+/* Leaky edges: 2D (strip on the wall) / 3D (cells in front) switch. */
+.hud .view-switch {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0 2px 44px;
+  font-size: 11px;
+  color: #9aa0ad;
+}
+.hud .view-switch span {
+  margin-right: 4px;
+  white-space: nowrap;
+}
+.hud .view-switch button {
+  width: auto;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0 7px;
+  font-size: 11px;
+  line-height: 17px;
+  border: 1px solid #4a5060;
+  border-radius: 4px;
+  background: transparent;
+  color: #9aa0ad;
+  cursor: pointer;
+}
+.hud .view-switch button.on {
+  background: #3a4256;
+  color: #e6e9f0;
+  border-color: #6a7390;
+}
