@@ -65,13 +65,14 @@ import type { FloorSelect, WallModel } from "../collision/profile";
 import { SurfaceKind, deriveLevelBounds } from "../collision/surface";
 import { SpatialPartition, deriveBoundary } from "../collision/partition";
 import { collisionColumn } from "../collision/queries";
+import { findWallLeak } from "./leakyWalls";
 import {
   SURFACE_CAMERA_BOUNDARY,
   SURFACE_FLAG_DYNAMIC,
   SURFACE_INTANGIBLE,
 } from "../collision/constants";
 
-export type InvisibleWallKind = "exposed-ceiling" | "out-of-bounds";
+export type InvisibleWallKind = "exposed-ceiling" | "out-of-bounds" | "leaky-wall";
 
 export interface InvisibleWallSegment {
   /** Segment endpoints along the marched edge (collision space). */
@@ -87,7 +88,8 @@ export interface InvisibleWallSegment {
   yLow: number;
   yHigh: number;
   kind: InvisibleWallKind;
-  /** The blocking ceiling surface (0 for out-of-bounds). */
+  /** The blocking ceiling surface (0 for out-of-bounds; the leaking wall for
+   * leaky-wall). */
   blockerAddr: number;
   /** Pool index of the surface whose edge was being marched. */
   sourceIndex: number;
@@ -100,6 +102,9 @@ export interface InvisibleWallSegment {
    * cell once. The renderer draws each as a unit-footprint box, so what's on
    * screen is exactly the set of cells the probe proved blocked. */
   columns: { x: number; z: number; yLow: number; yHigh: number }[];
+  /** leaky-wall only: how far past where the wall should hold him Mario's
+   * centre can get (collision units; the push radius = all the way in). */
+  leakDepth?: number;
 }
 
 export interface ProbeOptions {
@@ -183,6 +188,8 @@ export interface ProbeOptions {
    * (see spliceRegions): the cells inside come out exactly as a whole-level
    * run with the objects would have them. */
   regions?: ProbeRegion[];
+  /** Look for leaky wall edges too (probe/leakyWalls.ts). Default true. */
+  leakyWalls?: boolean;
   /** Where an open column's region ends (see skyCap below). Default: derived
    * from the level surfaces given; a regional run over a subset of the level
    * passes the whole level's so the two runs agree. */
@@ -685,6 +692,7 @@ export function findInvisibleWalls(
   const airPass = opts.airPass ?? true;
   const airMaxNormalY = opts.airMaxNormalY ?? -0.5;
   const cullInsideSolid = opts.cullInsideSolid ?? true;
+  const leakyWalls = opts.leakyWalls ?? true;
   // A pushed step target is fractional; the engine's lookups see the integer
   // column (and height) it converts to, which on a scaled hack is NOT plain
   // truncation. Integer inputs pass through unchanged.
@@ -1319,13 +1327,14 @@ export function findInvisibleWalls(
   // A regional run marches what can reach a region: a sample's candidate
   // cells lie within ~3 units of the marched edge.
   const REACH = 3;
-  const regionsOf = (surf: Surface): readonly ProbeRegion[] | null => {
+  // A wall's leak reaches a push radius out in front of it.
+  const regionsOf = (surf: Surface, reach = REACH): readonly ProbeRegion[] | null => {
     if (!regions) return null;
     const v = surf.vertices;
-    const x0 = Math.min(v[0][0], v[1][0], v[2][0]) - REACH;
-    const x1 = Math.max(v[0][0], v[1][0], v[2][0]) + REACH;
-    const z0 = Math.min(v[0][2], v[1][2], v[2][2]) - REACH;
-    const z1 = Math.max(v[0][2], v[1][2], v[2][2]) + REACH;
+    const x0 = Math.min(v[0][0], v[1][0], v[2][0]) - reach;
+    const x1 = Math.max(v[0][0], v[1][0], v[2][0]) + reach;
+    const z0 = Math.min(v[0][2], v[1][2], v[2][2]) - reach;
+    const z1 = Math.max(v[0][2], v[1][2], v[2][2]) + reach;
     return regions.filter((r) => r.maxX >= x0 && r.minX <= x1 && r.maxZ >= z0 && r.minZ <= z1);
   };
   for (let si = 0; si < world.length; si++) {
@@ -1341,9 +1350,21 @@ export function findInvisibleWalls(
         : surf.kind === SurfaceKind.Floor
           ? ("in" as const)
           : null;
-    if (walkSide === null) continue;
-    const regs = regionsOf(surf);
+    const regs = regionsOf(surf, walkSide === null ? wallRadius + 2 : REACH);
     if (regs && regs.length === 0) continue;
+    if (walkSide === null) {
+      if (leakyWalls && surf.kind === SurfaceKind.Wall) {
+        const leak = findWallLeak(partition, surf, {
+          radius: wallRadius,
+          keep: regs ? (x, z) => regs.some((r) => inRegion(r, x, z)) : undefined,
+        });
+        if (leak) segments.push(leak);
+        if (segmentOrder) {
+          while (segmentOrder.length < segments.length) segmentOrder.push(si);
+        }
+      }
+      continue;
+    }
     if (walkSide === "out") ceilingsProbed++;
     else floorsProbed++;
 

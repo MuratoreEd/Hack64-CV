@@ -490,3 +490,149 @@ canvas {
   margin-top: 4px;
   white-space: pre-line;
 }
+
+/* The "?" in the title: opens the collision guide. */
+.hud h1 {
+  display: flex;
+  align-items: baseline;
+}
+.hud h1 button.guide-btn {
+  width: 20px;
+  height: 20px;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border-radius: 50%;
+  background: #2a2e3a;
+  color: #c2c6d2;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  align-self: center;
+}
+.hud h1 button.guide-btn:hover {
+  background: #363b4a;
+}
+
+/* Inspector: a plain-language note, then a link into the guide. */
+.hud .insp-note {
+  margin-top: 5px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #c2c6d2;
+  width: 0;
+  min-width: 100%;
+}
+.hud button.insp-more {
+  width: auto;
+  margin: 6px 0 0;
+  padding: 0;
+  background: none;
+  color: #7aa7ff;
+  font-size: 11px;
+  text-decoration: underline;
+}
+.hud button.insp-more:hover {
+  background: none;
+  color: #a5c4ff;
+}
+
+/* The collision guide: a panel on the right, over the scene. */
+.info-panel {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
+  width: min(460px, calc(100% - 300px));
+  display: flex;
+  flex-direction: column;
+  background: rgba(20, 22, 30, 0.94);
+  border: 1px solid #2a2e3a;
+  border-radius: 8px;
+  backdrop-filter: blur(4px);
+  font-size: 13px;
+  z-index: 10;
+}
+.info-panel .info-head {
+  display: flex;
+  align-items: center;
+  padding: 10px 12px 8px 14px;
+  font-weight: 600;
+  font-size: 14px;
+  border-bottom: 1px solid #2a2e3a;
+}
+.info-panel .info-close {
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  color: #9aa0ad;
+  font-size: 18px;
+  line-height: 22px;
+  cursor: pointer;
+}
+.info-panel .info-close:hover {
+  background: #2a2e3a;
+  color: #e6e8ee;
+}
+.info-panel .info-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #2a2e3a;
+}
+.info-panel .info-nav button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  background: #2a2e3a;
+  color: #c2c6d2;
+  border: none;
+  border-radius: 10px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.info-panel .info-nav button:hover {
+  background: #363b4a;
+}
+.info-panel .info-nav button.active {
+  background: #2563eb;
+  color: #fff;
+}
+.info-panel .info-chip {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.info-panel .info-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 16px 16px;
+  line-height: 1.55;
+  color: #c2c6d2;
+  scrollbar-width: thin;
+  scrollbar-color: #363b4a transparent;
+}
+.info-panel h2 {
+  margin: 12px 0 2px;
+  font-size: 16px;
+  color: #e6e8ee;
+}
+.info-panel .info-lead {
+  margin: 0 0 6px;
+  color: #9aa0ad;
+}
+.info-panel h3 {
+  margin: 14px 0 4px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #9aa0ad;
+}
+.info-panel p {
+  margin: 0 0 8px;
+}

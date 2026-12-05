@@ -14,6 +14,7 @@ import type { OracleResult } from "../collision/oracle";
 import type { CollisionProfile } from "../collision/profile";
 import type { ProbeResult, InvisibleWallKind } from "../probe/invisibleWalls";
 import { APP_VERSION } from "../version";
+import { createInfoPanel, type InfoTopic } from "./infoPanel";
 
 const swatchHex = (c: number): string => "#" + c.toString(16).padStart(6, "0");
 
@@ -36,6 +37,8 @@ export interface InspectorInfo {
   /** When the blocking / marched surface is an object's: which object. */
   blockerObject?: string | null;
   sourceObject?: string | null;
+  /** leaky-wall: how far past the push radius Mario's centre gets (world). */
+  leakDepth?: number;
 }
 
 /** Which collision engine the ROM was identified as, and on what evidence. */
@@ -210,6 +213,17 @@ export function createHud(
       : `Built ${new Date(__BUILD_TIME__).toLocaleString()} from commit ` +
         `${__BUILD_ID__.replace(/\+$/, " plus uncommitted changes")}`;
   title.appendChild(version);
+  // The collision guide (viewer/infoPanel.ts).
+  const guide = createInfoPanel(container);
+  const guideBtn = document.createElement("button");
+  guideBtn.className = "guide-btn";
+  guideBtn.textContent = "?";
+  guideBtn.title = "Collision guide: what each kind of bad collision is and how to fix it";
+  guideBtn.addEventListener("click", () => {
+    guide.toggle();
+    guideBtn.blur();
+  });
+  title.appendChild(guideBtn);
   hud.appendChild(title);
 
   const connectBtn = document.createElement("button");
@@ -539,7 +553,17 @@ export function createHud(
   inspTitle.className = "insp-title";
   const inspBody = document.createElement("div");
   inspBody.className = "insp-body";
-  inspector.append(inspTitle, inspBody);
+  // Plain-language note under the numbers (wraps at the panel's width).
+  const inspNote = document.createElement("div");
+  inspNote.className = "insp-note";
+  const inspMore = document.createElement("button");
+  inspMore.className = "insp-more";
+  inspMore.textContent = "What is this?";
+  inspMore.addEventListener("click", () => {
+    guide.open((inspMore.dataset.topic as InfoTopic | undefined) ?? "overview");
+    inspMore.blur();
+  });
+  inspector.append(inspTitle, inspBody, inspNote, inspMore);
   hud.appendChild(inspector);
 
   // Stars and red coins: a toggle for the badges in the scene and, under it,
@@ -795,6 +819,7 @@ export function createHud(
       const counts = {
         "exposed-ceiling": 0,
         "out-of-bounds": 0,
+        "leaky-wall": 0,
       } as Record<InvisibleWallKind, number>;
       for (const s of result.segments) counts[s.kind]++;
       // Only surface a kind's toggle when it actually found something, so the
@@ -828,6 +853,32 @@ export function createHud(
       inspTitle.textContent = ANOMALY_KIND_LABEL[info.kind];
       const lines: string[] = [];
       const c = info.cells;
+      if (info.kind === "leaky-wall") {
+        if (c) {
+          lines.push(
+            c.count === 1
+              ? `column at (${c.x.toFixed(0)}, ${c.z.toFixed(0)})`
+              : `${c.count} columns around (${c.x.toFixed(0)}, ${c.z.toFixed(0)})`,
+          );
+        }
+        const closest = Math.max(0, 50 - (info.leakDepth ?? 0));
+        lines.push(
+          info.blockerObject
+            ? `wall of ${info.blockerObject}`
+            : `wall ${hex(info.blockerAddr)}`,
+        );
+        lines.push(`wall height ${info.runLow.toFixed(0)} → ${info.runHigh.toFixed(0)}`);
+        inspNote.textContent =
+          `Mario's centre gets as close as ${closest.toFixed(0)} units to this wall before ` +
+          "anything pushes him (a wall should hold him at 50). Holding into it here, he " +
+          "clips in and gets pushed back out, over and over.";
+        inspNote.style.display = "";
+        inspBody.textContent = lines.join("\n");
+        inspMore.dataset.topic = info.kind;
+        return;
+      }
+      inspMore.dataset.topic = info.kind;
+      inspNote.style.display = "none";
       if (c) {
         // The clicked box's own numbers: every cell in it has this interval.
         lines.push(

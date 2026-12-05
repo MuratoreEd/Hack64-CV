@@ -169,6 +169,7 @@ viewer.onAnomalyPick = (seg, box) => {
     runLow: seg.yLow * s,
     runHigh: seg.yHigh * s,
     standY: seg.yBase * s,
+    leakDepth: seg.leakDepth === undefined ? undefined : seg.leakDepth * s,
     samples: seg.samples,
     blockerAddr: seg.blockerAddr,
     blockerKind: blocker?.kind ?? null,
