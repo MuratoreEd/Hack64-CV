@@ -4,6 +4,64 @@ Versions follow [semver](https://semver.org/). The version lives in
 `src/version.ts`; `src/version.test.ts` fails if this file, `package.json` or
 `bridge/package.json` disagree with it.
 
+## Unreleased
+
+### Added
+
+- **Browse a ROM file** without the emulator: **Load ROM…** opens a
+  `.z64`/`.n64`/`.v64` and shows any level, area and act of it through the
+  same pool parse, partition, probe and lists as the live game (`src/rom/`).
+  Level scripts are run the way the game runs them, collision is loaded by a
+  port of `load_area_terrain` down to its arithmetic, and the engine, world
+  scale and star names are read from the ROM's own code. Older SM64 ROM
+  Manager levels (per-area banks, text moved to 0x800000, the fixed DMA
+  block) are handled. Connect goes back to the game; "Browse this ROM"
+  returns to the stage you left.
+- ROM mode has the **textured view** too (geo layouts walked, static scenery
+  objects placed) and reads **macro objects**, so those levels list all
+  their coins and ! boxes.
+- **Object collision**: solid objects (boxes, platforms, Thwomps, a hack's
+  custom scenery) are drawn and their invisible walls probed, built the way
+  `load_object_collision_model` builds them, for every solid object rather
+  than only those near Mario. An "Object collision" toggle sits in the HUD
+  and the inspector names the object behind a block. Their walls are probed
+  only while the game is paused (ROM objects, which never move, at once); a
+  note under the toggle says which state it's in.
+- **Leaky wall edges**: where a diagonal wall's push carries Mario out of
+  its range near a free end, so he clips in and out, the strip is flagged
+  and painted on the wall itself (a 2D/3D switch draws the cells in front of
+  it instead). Each is rated by how much of the face leaks; mild ones (under
+  a third) are hidden behind "include mild ones".
+- **Collision guide**: a **?** in the title opens short articles on each
+  kind of bad collision the probe flags, why it happens and how to fix it.
+  The inspector links to the kind you clicked.
+- **! boxes**: every exclamation box gets a badge in its colour and a row in
+  a new list naming its contents; boxes the level places but the game hasn't
+  loaded are listed dimmed.
+- **Screenshot mode**: **H** (or the button) hides every panel, leaving
+  only the 3D view for clean stage thumbnails. H or Esc brings them back.
+- **Texture viewer**: **Browse textures** lists every texture the level's
+  terrain uses, plus the sky panorama, with a large preview, the address it
+  was loaded from, its format and size, and how many triangles use it.
+  Download one as PNG, or all of them as a ZIP.
+
+### Changed
+
+- The star, red coin and secret lists fold away behind a caret; they start
+  collapsed and remember their state.
+
+### Fixed
+
+- The floor rule (first-in-list or highest) is read from the ROM's code.
+  Ten local hacks rewrite `find_floor_from_list`, and assuming vanilla until
+  Mario stood over two overlapping floors made walls appear and then vanish
+  when you went to check them. Ceilings get their own rule.
+- A defeated object that keeps its collision pointer (the Whomp King) no
+  longer comes back as solid once Mario walks away from it.
+- Object walls no longer flicker while the game runs: platforms that move in
+  steps rested long enough to be scanned, then dropped again.
+- Leaky-edge strips no longer z-fight with the wall they're painted on.
+
 ## 1.2.0 — 2026-11-22
 
 ### Security
