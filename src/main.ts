@@ -739,8 +739,8 @@ function levelProbeOptions(): ProbeOptions | null {
 // (objects/objectCollision.ts): live, from each object's own pose and matrix,
 // for objects far from Mario too (the game only loads those near him); from a
 // ROM, where the level places them. It is drawn in real time. Its invisible
-// walls are not: they are probed only once the objects hold still (the game
-// paused, or nothing moving), region by region around groups of nearby
+// walls are not: they are probed only once the whole object pool holds still
+// (in practice, the game paused), region by region around groups of nearby
 // objects, spliced into the level result (exact: see spliceRegions). Chasing
 // moving platforms live gave walls that were stale by the time they showed;
 // while anything moves, the overlay shows the level's walls alone.
@@ -767,8 +767,14 @@ let groupsFor = "";
 /** How long the objects must hold still before their walls are probed: the
  * bridge reports them every 100 ms, so a few reports in a row unchanged. */
 const STILL_MS = 400;
-/** The objects' surfaces as last reported, and whether they have held still
- * for STILL_MS (a ROM's objects never move: always). */
+/** The object report last seen (every active object, not just the solid
+ * ones), its content, and whether it has held still for STILL_MS (a ROM's
+ * objects never move: always). Keyed on the whole pool, not on the solid
+ * objects' surfaces: platforms that move in steps rest for longer than
+ * STILL_MS while the game runs (two in TD rest ~0.5 s), and keyed on them
+ * alone the walls were scanned and dropped at every rest, the note under
+ * "Object collision" flickering between its three states. */
+let stillFrom: ObjectsMessage | null = null;
 let stillKey = "";
 let objectsStill = false;
 let stillTimer: ReturnType<typeof setTimeout> | null = null;
@@ -911,7 +917,6 @@ function syncObjectCollision(): void {
       viewer.setObjectSurfaces(null);
     }
     hud.setObjectCollision(null);
-    trackStillness("");
   } else {
     const built = buildObjectSurfaces(solid.inputs, sineTable(solid.ram), {
       shift: Math.round(Math.log2(worldScale)),
@@ -938,20 +943,25 @@ function syncObjectCollision(): void {
       .filter(Boolean)
       .join("\n");
     hud.setObjectCollision(n, title);
-    trackStillness(key);
   }
+  trackStillness(lastObjects);
   debug.objectSurfaces = objectSurfaces;
   updateObjectGroups();
 }
 
-/** Note whether the objects moved; once they have held still for STILL_MS,
- * their walls get probed. */
-function trackStillness(key: string): void {
+/** Note whether any object moved; once the report has held still for
+ * STILL_MS, the solid objects' walls get probed. */
+function trackStillness(report: ObjectsMessage | null): void {
   if (romView) {
-    stillKey = key;
+    stillFrom = null;
+    stillKey = "";
     objectsStill = true;
     return;
   }
+  // The same report again (the pool or a snapshot changed, not the objects).
+  if (report === stillFrom) return;
+  stillFrom = report;
+  const key = report ? JSON.stringify(report.objects) : "";
   if (key === stillKey) return;
   stillKey = key;
   objectsStill = false;
