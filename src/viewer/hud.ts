@@ -788,14 +788,54 @@ export function createHud(
   speedLabel.append(speedName, speedSlider, speedValue);
   hud.appendChild(speedLabel);
 
+  // Screenshot mode: everything but the 3D view hidden (the HUD, the guide),
+  // for clean stage thumbnails. H toggles it; Esc leaves it. The camera keeps
+  // flying meanwhile. A note says how to get the UI back, then fades out
+  // before anyone takes the shot.
+  const shotBtn = document.createElement("button");
+  shotBtn.className = "jump-mario";
+  shotBtn.textContent = "Screenshot mode (H)";
+  shotBtn.title = "Hide every panel for an unobstructed view. H or Esc brings them back.";
+  const shotNote = document.createElement("div");
+  shotNote.className = "shot-note";
+  shotNote.textContent = "Screenshot mode · H or Esc to show the UI";
+  let shotNoteTimer: ReturnType<typeof setTimeout> | null = null;
+  const setScreenshotMode = (on: boolean): void => {
+    container.classList.toggle("screenshot-mode", on);
+    if (shotNoteTimer) clearTimeout(shotNoteTimer);
+    shotNote.classList.toggle("shown", on);
+    if (on) shotNoteTimer = setTimeout(() => shotNote.classList.remove("shown"), 1500);
+  };
+  shotBtn.addEventListener("click", () => {
+    shotBtn.blur();
+    setScreenshotMode(true);
+  });
+  window.addEventListener("keydown", (e) => {
+    const on = container.classList.contains("screenshot-mode");
+    const toggle = e.code === "KeyH" && !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (e.repeat || !(toggle || (on && e.code === "Escape"))) return;
+    // Not while typing (the capture note); a focused checkbox or slider is fine.
+    const t = e.target as HTMLElement | null;
+    const typing =
+      t != null &&
+      (t.tagName === "TEXTAREA" ||
+        t.isContentEditable ||
+        (t instanceof HTMLInputElement && t.type === "text"));
+    if (typing) return;
+    setScreenshotMode(!on);
+  });
+  hud.appendChild(shotBtn);
+
   const hint = document.createElement("div");
   hint.className = "hint";
   hint.textContent =
-    "WASD fly · Space/C up/down · Shift fast · drag to look\nM jump to Mario";
+    "WASD fly · Space/C up/down · Shift fast · drag to look\n" +
+    "M jump to Mario · H hide the UI for screenshots";
   hint.style.whiteSpace = "pre-line";
   hud.appendChild(hint);
 
   container.appendChild(hud);
+  container.appendChild(shotNote);
 
   return {
     setStatus(text, connected, active = connected) {

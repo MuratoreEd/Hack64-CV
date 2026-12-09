@@ -675,3 +675,30 @@ canvas {
   color: #e6e9f0;
   border-color: #6a7390;
 }
+
+/* Screenshot mode (H): nothing over the 3D view but a note on how to leave,
+ * which fades out on its own. */
+#app.screenshot-mode > :not(canvas):not(.shot-note) {
+  display: none !important;
+}
+
+.shot-note {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  background: rgba(20, 22, 30, 0.82);
+  border: 1px solid #2a2e3a;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #c2c6d2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+
+.shot-note.shown {
+  opacity: 1;
+  transition: none;
+}
