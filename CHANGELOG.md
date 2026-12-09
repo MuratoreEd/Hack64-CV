@@ -4,7 +4,7 @@ Versions follow [semver](https://semver.org/). The version lives in
 `src/version.ts`; `src/version.test.ts` fails if this file, `package.json` or
 `bridge/package.json` disagree with it.
 
-## Unreleased
+## 1.3.0 — 2026-12-09
 
 ### Added
 
