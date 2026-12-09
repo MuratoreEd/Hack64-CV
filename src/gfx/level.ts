@@ -14,6 +14,7 @@ import {
   interpretDisplayList,
   type FogState,
   type GfxBatch,
+  type TextureSource,
 } from "./f3d";
 import type { DecodedTexture } from "./texture";
 import { parseSkybox, type SkyboxImage } from "./skybox";
@@ -27,8 +28,18 @@ export interface LevelFog {
   far: number;
 }
 
+/** One distinct image the level draws with (the texture viewer's list). */
+export interface LevelTexture {
+  texture: DecodedTexture;
+  source: TextureSource;
+  /** Triangles drawn with it, over every material that uses it. */
+  triangles: number;
+}
+
 export interface LevelModel {
   batches: GfxBatch[];
+  /** Every texture the terrain uses, most-used first. */
+  textures: LevelTexture[];
   displayLists: number;
   triangles: number;
   /** The area's sky panorama, when it has a textured skybox. */
@@ -103,11 +114,39 @@ export function buildModelFrom(ram: Ram, segs: number[], graph: AreaGraph): Leve
   if (triangles === 0) return null;
   return {
     batches: out,
+    textures: collectTextures(out),
     displayLists: dls.length,
     triangles,
     skybox: parseSkybox(ram, segs, graph.background),
     fog: buildFog(fogState, graph.perspective),
   };
+}
+
+/** The distinct images among the batches. One image can back several
+ * materials (other wrap modes, layers or fog), so they are merged on what
+ * decides the pixels: address, format, size and palette. */
+function collectTextures(batches: GfxBatch[]): LevelTexture[] {
+  const byImage = new Map<string, LevelTexture>();
+  for (const b of batches) {
+    const { texture, source } = b;
+    if (!texture || !source) continue;
+    const id = [
+      source.segAddr,
+      source.fmt,
+      source.siz,
+      texture.width,
+      texture.height,
+      source.tlutSegAddr,
+      source.palette,
+    ].join(":");
+    const tris = b.positions.length / 9;
+    const seen = byImage.get(id);
+    if (seen) seen.triangles += tris;
+    else byImage.set(id, { texture, source, triangles: tris });
+  }
+  return [...byImage.values()].sort(
+    (a, b) => b.triangles - a.triangles || a.source.segAddr - b.source.segAddr,
+  );
 }
 
 /** Convert the captured N64 fog factor into eye-space distances.

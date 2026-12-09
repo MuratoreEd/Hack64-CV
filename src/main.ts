@@ -1315,6 +1315,7 @@ const client = new LiveClient(bridgeUrl, {
     if (!model && gfxTries < GFX_MAX_TRIES && !gfxTimer) scheduleSnapshot(1000);
     viewer.setLevelModel(model);
     hud.setTexturedAvailable(model !== null);
+    hud.setLevelTextures(model);
     hud.setSkyboxAvailable(model?.skybox != null);
     hud.setFogAvailable(model?.fog != null);
     debug.levelModel = model;
@@ -1513,6 +1514,7 @@ function showRomStage(level: number, area: number | null, act: number): void {
     }
     viewer.setLevelModel(model);
     hud.setTexturedAvailable(model !== null);
+    hud.setLevelTextures(model);
     hud.setSkyboxAvailable(model?.skybox != null);
     hud.setFogAvailable(model?.fog != null);
     debug.levelModel = model;
@@ -1664,6 +1666,7 @@ function leaveRom(): void {
   romModelFor = "";
   viewer.setLevelModel(null);
   hud.setTexturedAvailable(false);
+  hud.setLevelTextures(null);
   hud.setSkyboxAvailable(false);
   hud.setFogAvailable(false);
   levelKey = "";

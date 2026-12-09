@@ -15,6 +15,8 @@ import type { CollisionProfile } from "../collision/profile";
 import type { ProbeResult, InvisibleWallKind } from "../probe/invisibleWalls";
 import { APP_VERSION } from "../version";
 import { createInfoPanel, type InfoTopic } from "./infoPanel";
+import { createTexturePanel } from "./texturePanel";
+import type { LevelModel } from "../gfx/level";
 
 const swatchHex = (c: number): string => "#" + c.toString(16).padStart(6, "0");
 
@@ -173,6 +175,8 @@ export interface Hud {
   setProbeError(message: string): void;
   /** Show the inspector for a picked anomaly, or null to clear it. */
   setInspector(info: InspectorInfo | null): void;
+  /** Hand the texture viewer the level's textures (null: none). */
+  setLevelTextures(model: LevelModel | null): void;
   /** Show/hide the textured-view toggle (once a level model is parsed). */
   setTexturedAvailable(available: boolean): void;
   /** Show/hide the skybox toggle (once a sky panorama is parsed). */
@@ -227,6 +231,7 @@ export function createHud(
   guideBtn.textContent = "?";
   guideBtn.title = "Collision guide: what each kind of bad collision is and how to fix it";
   guideBtn.addEventListener("click", () => {
+    textures.close(); // the two share the right side
     guide.toggle();
     guideBtn.blur();
   });
@@ -476,6 +481,21 @@ export function createHud(
   fogLabel.append(fogCheckbox, fogName);
   fogLabel.style.display = "none";
   hud.appendChild(fogLabel);
+
+  // Texture viewer (viewer/texturePanel.ts): browse and download the level's
+  // textures. Hidden until a textured level is parsed.
+  let stage = { level: 0, area: 0 };
+  const textures = createTexturePanel(container, () => `level${stage.level}-area${stage.area}`);
+  const texturesBtn = document.createElement("button");
+  texturesBtn.className = "jump-mario";
+  texturesBtn.title = "Browse the level's textures and download them as PNG";
+  texturesBtn.style.display = "none";
+  texturesBtn.addEventListener("click", () => {
+    texturesBtn.blur();
+    guide.close();
+    textures.toggle();
+  });
+  hud.appendChild(texturesBtn);
 
   // Grid/axes helper toggle (always available — pure viewer furniture).
   // Off by default to keep the scene clean.
@@ -877,6 +897,7 @@ export function createHud(
       objectWalls.style.display = text ? "" : "none";
     },
     setContext(level, area, pos, scale, scaleVerified, posLabel = "mario") {
+      stage = { level, area };
       // An unmeasured scale is shown even at 1×: a scale carried over from
       // another level is exactly the silent 4× error this line exists to expose.
       const sc =
@@ -1038,6 +1059,13 @@ export function createHud(
           `y ${info.runLow.toFixed(0)} → ${info.runHigh.toFixed(0)} overall`,
       );
       inspBody.textContent = lines.join("\n");
+    },
+    setLevelTextures(model) {
+      textures.setModel(model);
+      const n = (model?.textures.length ?? 0) + (model?.skybox ? 1 : 0);
+      texturesBtn.textContent = `Browse textures (${n})`;
+      texturesBtn.style.display = n > 0 ? "" : "none";
+      if (n === 0) textures.close();
     },
     setTexturedAvailable(available) {
       texturedLabel.style.display = available ? "" : "none";
