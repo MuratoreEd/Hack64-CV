@@ -4,6 +4,25 @@ Versions follow [semver](https://semver.org/). The version lives in
 `src/version.ts`; `src/version.test.ts` fails if this file, `package.json` or
 `bridge/package.json` disagree with it.
 
+## 1.3.1 — 2026-12-11
+
+### Changed
+
+- Star, red coin, secret and ! box badges (and Mario's) fade when level
+  geometry is in front of them, instead of drawing through walls at full
+  strength. Each badge is tested at the point it marks, lifted off its
+  floor, against a depth-only render of the level, so it fades as a whole
+  and the floor it stands on never cuts it in half.
+
+### Fixed
+
+- ROM view: **Jump to Mario's start** goes where Mario actually lands
+  entering the course. It used the level script's `MARIO_POS`, which hack
+  tools leave stale ((0, 0, 0), or Bob-omb Battlefield's start in every
+  level) and the game never uses there; the start is now the floor under
+  the object the game links to the course's entry warp node (0x0A), with
+  `MARIO_POS` only as a fallback.
+
 ## 1.3.0 — 2026-12-09
 
 ### Added
