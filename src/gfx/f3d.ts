@@ -29,9 +29,23 @@ import { decodeTexture, type DecodedTexture } from "./texture";
 
 export type WrapMode = "repeat" | "mirror" | "clamp";
 
+/** Where a batch's texture was loaded from: the address the display list
+ * named (segmented, as a hack's source names it) and the tile format. */
+export interface TextureSource {
+  /** G_SETTIMG's operand as written, e.g. 0x09001800. */
+  segAddr: number;
+  /** The palette's, for CI formats (0 otherwise). */
+  tlutSegAddr: number;
+  fmt: number;
+  siz: number;
+  palette: number;
+}
+
 export interface GfxBatch {
   key: string;
   texture: DecodedTexture | null;
+  /** Set whenever `texture` is. */
+  source: TextureSource | null;
   wrapS: WrapMode;
   wrapT: WrapMode;
   layer: number;
@@ -97,6 +111,10 @@ export function interpretDisplayList(
   let timg = 0; // pending G_SETTIMG address (resolved)
   let loadedTimg = 0; // bound at G_LOADBLOCK/G_LOADTILE time
   let tlut = 0;
+  // The same three as the display list wrote them (segmented), for naming.
+  let timgSeg = 0;
+  let loadedSeg = 0;
+  let tlutSeg = 0;
   let fmt = 0;
   let siz = 2;
   let palette = 0;
@@ -134,6 +152,7 @@ export function interpretDisplayList(
     let batch = batches.get(key);
     if (batch) return batch;
     let texture: DecodedTexture | null = null;
+    let source: TextureSource | null = null;
     if (!key.startsWith("flat:")) {
       if (!textureCache.has(key)) {
         textureCache.set(
@@ -142,10 +161,14 @@ export function interpretDisplayList(
         );
       }
       texture = textureCache.get(key) ?? null;
+      if (texture) {
+        source = { segAddr: loadedSeg, tlutSegAddr: fmt === 2 ? tlutSeg : 0, fmt, siz, palette };
+      }
     }
     batch = {
       key,
       texture,
+      source,
       wrapS,
       wrapT,
       layer,
@@ -251,13 +274,16 @@ export function interpretDisplayList(
       }
       case 0xfd: // G_SETTIMG
         timg = resolveAddr(w1, segs);
+        timgSeg = w1 >>> 0;
         break;
       case 0xf3: // G_LOADBLOCK
       case 0xf4: // G_LOADTILE
         loadedTimg = timg;
+        loadedSeg = timgSeg;
         break;
       case 0xf0: // G_LOADTLUT
         tlut = timg;
+        tlutSeg = timgSeg;
         break;
       case 0xf5: {
         // G_SETTILE — only the render tile (0) drives sampling state

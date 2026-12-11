@@ -13,7 +13,7 @@
 // packs the segment differently.
 
 import { Ram, resolveAddr } from "./ram";
-import { findBackgroundNode } from "./graph";
+import { findBackgroundNode, type BackgroundNode } from "./graph";
 import { decodeTexture } from "./texture";
 
 const TILE = 32; // stored tile size (px)
@@ -49,9 +49,13 @@ function validTable(ram: Ram, base: number): boolean {
 }
 
 /** Reconstruct the currently loaded skybox panorama, or null when the area has
- * no textured sky (solid-color background, title screen, missing segment). */
-export function parseSkybox(ram: Ram, segs: number[]): SkyboxImage | null {
-  const bg = findBackgroundNode(ram);
+ * no textured sky (solid-color background, title screen, missing segment).
+ * `bg` is the area's background node: by default the live graph's. */
+export function parseSkybox(
+  ram: Ram,
+  segs: number[],
+  bg: BackgroundNode | null = findBackgroundNode(ram),
+): SkyboxImage | null {
   if (!bg || bg.func === 0) return null; // solid color or no background
   const segBase = segs[0x0a];
   if (!segBase) return null;

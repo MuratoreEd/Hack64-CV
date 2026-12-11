@@ -92,10 +92,13 @@ export interface PartitionOptions {
    * results are identical while candidate counts drop ~10×. Off by default;
    * the probe's bulk workloads (millions of queries) turn it on. */
   accel?: boolean;
-  /** Floor/ceiling selection rule (CollisionProfile.select): "first" = vanilla
-   * first-hit-wins, "extreme" = highest floor / lowest ceiling (ROMs whose
-   * collision patch fixes surface cucking). Defaults to "first". */
+  /** Floor selection rule (CollisionProfile.select): "first" = vanilla
+   * first-hit-wins, "extreme" = highest floor (ROMs whose find_floor fixes
+   * surface cucking). Defaults to "first". */
   select?: FloorSelect;
+  /** Ceiling selection rule (CollisionProfile.ceilSelect): "extreme" =
+   * lowest ceiling. Defaults to "first" — independent of `select`. */
+  ceilSelect?: FloorSelect;
   /** The largest wall-query radius the fine grid is built for. Defaults to
    * WALL_MAX_RADIUS (200), correct for any radius the game itself uses. A
    * caller that only ever queries with a small radius can pass that instead
@@ -151,6 +154,7 @@ export class SpatialPartition {
   readonly numCells: number;
   readonly cellSize: number;
   readonly select: FloorSelect;
+  readonly ceilSelect: FloorSelect;
   readonly walls: WallModel;
   /** Largest wall-query radius the fine grid serves (see wallReach). */
   readonly wallReach: number;
@@ -166,6 +170,7 @@ export class SpatialPartition {
     this.boundary = opts.boundary ?? deriveBoundary(surfaces);
     this.numCells = opts.numCells ?? VANILLA_NUM_CELLS;
     this.select = opts.select ?? "first";
+    this.ceilSelect = opts.ceilSelect ?? "first";
     this.walls = opts.walls ?? "vanilla";
     this.edgeMargin = opts.edgeMargin ?? 1;
     this.wallReach = Math.min(opts.wallReach ?? WALL_REACH, WALL_REACH);
@@ -464,11 +469,12 @@ export class SpatialPartition {
   }
 
   /**
-   * All STATIC floors whose XZ footprint contains (x, z), in the cell's scan
-   * order, each with its plane height at (x, z). Unlike findFloor (which
-   * returns the first hit below y+78), this sees the column's whole floor
-   * stack — the probe uses it to find the floor that truncates a blocked
-   * vertical region from above. Static-only, matching the probe world.
+   * All floors whose XZ footprint contains (x, z) — object (dynamic) floors
+   * first, then level floors, each list in the cell's scan order — with
+   * their plane height at (x, z). Unlike findFloor (which returns the first
+   * hit below y+78), this sees the column's whole floor stack — the probe
+   * uses it to find the floor that truncates a blocked vertical region from
+   * above.
    */
   floorsAt(xPos: number, zPos: number): { surface: Surface; height: number }[] {
     const x = toS16(xPos);
@@ -478,16 +484,20 @@ export class SpatialPartition {
     const czi = this.queryCell(z);
     const idx = czi * this.numCells + cxi;
     const out: { surface: Surface; height: number }[] = [];
-    for (const surf of this.candidates(
-      this.fineStatic, this.staticCells, idx, cxi, czi, "floors", x, z,
-    )) {
-      if (surf.type === SURFACE_CAMERA_BOUNDARY) continue;
-      if (surf.normal.y === 0) continue;
-      if (!floorContainsXZ(surf, x, z)) continue;
-      const height =
-        -(x * surf.normal.x + surf.normal.z * z + surf.originOffset) /
-        surf.normal.y;
-      out.push({ surface: surf, height });
+    const lists = [
+      this.candidates(this.fineDynamic, this.dynamicCells, idx, cxi, czi, "floors", x, z),
+      this.candidates(this.fineStatic, this.staticCells, idx, cxi, czi, "floors", x, z),
+    ];
+    for (const list of lists) {
+      for (const surf of list) {
+        if (surf.type === SURFACE_CAMERA_BOUNDARY) continue;
+        if (surf.normal.y === 0) continue;
+        if (!floorContainsXZ(surf, x, z)) continue;
+        const height =
+          -(x * surf.normal.x + surf.normal.z * z + surf.originOffset) /
+          surf.normal.y;
+        out.push({ surface: surf, height });
+      }
     }
     return out;
   }
@@ -516,6 +526,19 @@ export class SpatialPartition {
     );
   }
 
+  /** wallsAt's twin for object (dynamic) walls — same contract. */
+  dynamicWallsAt(xPos: number, zPos: number): readonly Surface[] {
+    const x = toS16(xPos);
+    const z = toS16(zPos);
+    if (!this.inBounds(x, z)) return EMPTY_LIST;
+    const cxi = this.queryCell(x);
+    const czi = this.queryCell(z);
+    const idx = czi * this.numCells + cxi;
+    return this.candidates(
+      this.fineDynamic, this.dynamicCells, idx, cxi, czi, "walls", x, z,
+    );
+  }
+
   /** find_ceil: like findFloor, but dynamic wins only if strictly lower. */
   findCeil(xPos: number, yPos: number, zPos: number): SurfaceHit {
     const out: SurfaceHit = { surface: null, height: 0 };
@@ -540,11 +563,11 @@ export class SpatialPartition {
     const dyn = this.dynScratch;
     findCeilFromListInto(
       this.candidates(this.fineDynamic, this.dynamicCells, idx, cxi, czi, "ceilings", x, z),
-      x, y, z, dyn, this.select,
+      x, y, z, dyn, this.ceilSelect,
     );
     findCeilFromListInto(
       this.candidates(this.fineStatic, this.staticCells, idx, cxi, czi, "ceilings", x, z),
-      x, y, z, out, this.select,
+      x, y, z, out, this.ceilSelect,
     );
     if (dyn.height < out.height) {
       out.surface = dyn.surface;

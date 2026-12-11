@@ -378,3 +378,27 @@ describe("fine-grid accel", () => {
     }
   });
 });
+
+describe("ceiling selection is its own rule", () => {
+  // Downward-facing, whichever winding makes it so.
+  const ceil = (a: [number, number, number], b: [number, number, number], c: [number, number, number], address: number): Surface => {
+    const s = makeSurface(a, b, c, { address })!;
+    return s.normal.y < 0 ? s : makeSurface(a, c, b, { address })!;
+  };
+  // A sloped ceiling listed first (its first vertex is lower) but 500 high
+  // over the origin, and a flat one at 400: first-in-list takes the slope,
+  // lowest-wins takes the flat one.
+  const sloped = ceil([0, 300, -100], [100, 700, 100], [-100, 700, 100], 0x100);
+  const flat = ceil([0, 400, -100], [100, 400, 100], [-100, 400, 100], 0x200);
+
+  it("keeps first-in-list ceilings under a highest-floor rule", () => {
+    const p = new SpatialPartition([sloped, flat], { select: "extreme" });
+    expect(p.ceilSelect).toBe("first");
+    expect(p.findCeil(0, 200, 0).surface?.address).toBe(0x100);
+  });
+
+  it("takes the lowest ceiling only when told to", () => {
+    const p = new SpatialPartition([sloped, flat], { ceilSelect: "extreme" });
+    expect(p.findCeil(0, 200, 0).surface?.address).toBe(0x200);
+  });
+});

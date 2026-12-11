@@ -219,14 +219,14 @@ describe("detectPatchSignatures (the patcher's own edits, read from RAM)", () =>
   };
 
   it("recognises vanilla", () => {
-    expect(detectPatchSignatures(ram({ threshold: 0.01 }))).toEqual({
+    expect(detectPatchSignatures(ram({ threshold: 0.01 }))).toMatchObject({
       walls: "vanilla", wallThreshold: 0.01,
     });
   });
 
   it("recognises Frame's patch, ignoring its extended-boundary band-aid call", () => {
     // The band-aid JAL targets the OLD routine; counting it would read "mixed".
-    expect(detectPatchSignatures(ram({ frame: true, bandAid: true, threshold: 0.05 }))).toEqual({
+    expect(detectPatchSignatures(ram({ frame: true, bandAid: true, threshold: 0.05 }))).toMatchObject({
       walls: "frame", wallThreshold: 0.05,
     });
   });
@@ -237,9 +237,51 @@ describe("detectPatchSignatures (the patcher's own edits, read from RAM)", () =>
     const v = new DataView(r.buffer);
     v.setUint32(JAL1, jal(0x80401000));
     v.setUint32(JAL2, jal(0x80401000));
-    expect(detectPatchSignatures(r)).toEqual({ walls: null, wallThreshold: null });
+    expect(detectPatchSignatures(r)).toEqual({
+      walls: null, wallThreshold: null, floorSelect: null, ceilSelect: null,
+    });
     expect(detectPatchSignatures(new Uint8Array(0x100))).toEqual({
-      walls: null, wallThreshold: null,
+      walls: null, wallThreshold: null, floorSelect: null, ceilSelect: null,
+    });
+  });
+
+  // find_floor_from_list (0x8038156C) and find_ceil_from_list (0x80381038),
+  // cut down to what selectionRule reads: the -78.0f load, the branches and
+  // the float compares of the loop body.
+  const FIRST_LOOP = [
+    0x27bdffc8, 0, 0x3c01c29c, 0x4606403c,
+    0x10000004, // found: branch out, past the loop
+    0, 0, 0x1480fff9, 0, 0x03e00008,
+  ];
+  const HIGHEST_LOOP = [
+    0x27bdffc8, 0, 0x3c01c29c,
+    0x4618303c, // height < best so far? skip it
+    0x4606403c,
+    0x10000001, // a branch that stays inside the loop
+    0, 0, 0x1480fff8, 0, 0x03e00008,
+  ];
+  const withLoops = (floor: number[], ceil: number[]): Uint8Array => {
+    const r = ram({ threshold: 0.01 });
+    const v = new DataView(r.buffer);
+    floor.forEach((w, i) => v.setUint32(0x38156c + i * 4, w));
+    ceil.forEach((w, i) => v.setUint32(0x381038 + i * 4, w));
+    return r;
+  };
+
+  it("reads the floor and ceiling rules from their loops", () => {
+    expect(detectPatchSignatures(withLoops(FIRST_LOOP, FIRST_LOOP))).toMatchObject({
+      floorSelect: "first", ceilSelect: "first",
+    });
+    // Peach's Ruby and its kin: highest floor, vanilla ceilings.
+    expect(detectPatchSignatures(withLoops(HIGHEST_LOOP, FIRST_LOOP))).toMatchObject({
+      floorSelect: "extreme", ceilSelect: "first",
+    });
+  });
+
+  it("doesn't guess at a loop it doesn't recognise", () => {
+    const odd = HIGHEST_LOOP.filter((w) => w !== 0x4618303c); // no running best
+    expect(detectPatchSignatures(withLoops(odd, [0, 0]))).toMatchObject({
+      floorSelect: null, ceilSelect: null,
     });
   });
 });

@@ -245,6 +245,14 @@ const OBJECTS = {
   model: 0x14, // header.gfx.sharedChild, struct GraphNode* (KSEG0)
   interact: 0x130, // oInteractType, u32
   gfxFlags: 0x02, // header.gfx.node.flags, s16 (GRAPH_RENDER_*)
+  // What the game needs to load the object's collision
+  // (load_object_collision_model): its model, pose and transform.
+  collisionData: 0x218, // s16* (KSEG0), 0 = not solid
+  transform: 0x21c, // Mat4, 16 f32 row-major
+  throwMatrix: 0x50, // header.gfx.throwMatrix: NULL until a transform is built
+  scale: 0x2c, // header.gfx.scale, f32 x3
+  faceAngle: 0xd0, // oFaceAnglePitch/Yaw/Roll, s32 x3
+  collisionDistance: 0x194, // oCollisionDistance, f32
 } as const;
 const US_SEGMENT_TABLE = 0x8033b400; // uintptr_t[32], physical offsets
 const US_CURR_COURSE_NUM = 0x8033bac6; // s16
@@ -256,15 +264,30 @@ const BEHAVIOR_SEGMENT = 0x13;
 const US_LOADED_GRAPH_NODES = 0x8032ddc4;
 const MODEL_STAR = 0x7a;
 
+/** A solid object's collision inputs (ObjectCollisionInfo in the viewer's
+ * protocol). Exact f32 values: the game truncates each transformed vertex to
+ * an integer, so rounding here would move collision. */
+export interface CollisionInfo {
+  d: number;
+  p: [number, number, number];
+  a: [number, number, number];
+  s: [number, number, number];
+  m: number[] | null;
+  r: number;
+}
+
 export interface ObjectPoolState {
   course: number;
   act: number;
   behaviorBase: number;
   /** The star model's graph node (0 if the table isn't readable). */
   starModel: number;
-  /** [slot, behavior, x, y, z, behParams, model, interact, gfxFlags] per
-   * active slot. */
-  objects: [number, number, number, number, number, number, number, number, number][];
+  /** [slot, behavior, x, y, z, behParams, model, interact, gfxFlags,
+   * collision?] per active slot; `collision` only for solid objects. */
+  objects: (
+    | [number, number, number, number, number, number, number, number, number]
+    | [number, number, number, number, number, number, number, number, number, CollisionInfo]
+  )[];
 }
 
 /** The active objects, read in one go so a slot's fields belong together.
@@ -277,10 +300,18 @@ export function readObjects(rd: Rdram): ObjectPoolState {
     const v = b.readFloatBE(off);
     return Number.isFinite(v) ? Math.round(v * 100) / 100 : 0;
   };
+  const f32s = (off: number, n: number): number[] => {
+    const out: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const v = b.readFloatBE(off + i * 4);
+      out.push(Number.isFinite(v) ? v : 0);
+    }
+    return out;
+  };
   for (let slot = 0; slot < OBJECTS.count; slot++) {
     const o = slot * OBJECTS.size;
     if ((b.readInt16BE(o + OBJECTS.activeFlags) & 1) === 0) continue;
-    objects.push([
+    const record: ObjectPoolState["objects"][number] = [
       slot,
       b.readUInt32BE(o + OBJECTS.behavior),
       coord(o + OBJECTS.pos),
@@ -290,7 +321,20 @@ export function readObjects(rd: Rdram): ObjectPoolState {
       b.readUInt32BE(o + OBJECTS.model),
       b.readUInt32BE(o + OBJECTS.interact),
       b.readUInt16BE(o + OBJECTS.gfxFlags),
-    ]);
+    ];
+    const data = b.readUInt32BE(o + OBJECTS.collisionData);
+    if (data !== 0) {
+      const angle = (i: number): number => (b.readInt32BE(o + OBJECTS.faceAngle + i * 4) << 16) >> 16;
+      (record as unknown[]).push({
+        d: data,
+        p: f32s(o + OBJECTS.pos, 3) as [number, number, number],
+        a: [angle(0), angle(1), angle(2)],
+        s: f32s(o + OBJECTS.scale, 3) as [number, number, number],
+        m: b.readUInt32BE(o + OBJECTS.throwMatrix) !== 0 ? f32s(o + OBJECTS.transform, 16) : null,
+        r: f32s(o + OBJECTS.collisionDistance, 1)[0],
+      } satisfies CollisionInfo);
+    }
+    objects.push(record);
   }
   const table = rd.u32(US_LOADED_GRAPH_NODES);
   const kseg0 = (p: number): boolean => p >>> 24 === 0x80 && (p & 0xffffff) < 0x800000;

@@ -1,6 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { makeSurface } from "../collision/geometry";
-import { findInvisibleWalls, mergeSegments } from "./invisibleWalls";
+import {
+  findInvisibleWalls,
+  mergeSegments,
+  objectGroups,
+  probeReach,
+  regionsAround,
+  spliceRegions,
+  surfacesNear,
+} from "./invisibleWalls";
 import type { InvisibleWallSegment } from "./invisibleWalls";
 import type { Surface } from "../collision/surface";
 import { SURFACE_INTANGIBLE } from "../collision/constants";
@@ -717,5 +725,124 @@ describe("findInvisibleWalls: full-region vertical extents", () => {
       expect(s.yLow).toBeCloseTo(400, 3);
       expect(s.yHigh).toBeGreaterThan(450); // open to the sky cap
     }
+  });
+});
+
+describe("object collision in the probe", () => {
+  const DYN = 1; // SURFACE_FLAG_DYNAMIC
+  // A 2000×2000 ground, a leaked ceiling on the west side (level geometry),
+  // and on the east side a wall-less plate (an object) hovering at y = 100:
+  // too low for Mario to walk under, so stepping under it is blocked.
+  const level = (): Surface[] => {
+    let a = 0x1000;
+    const s = (v1: [number, number, number], v2: [number, number, number], v3: [number, number, number], flags = 0) =>
+      makeSurface(v1, v2, v3, { address: (a += 0x30), flags, index: a })!;
+    return [
+      s([-1000, 0, -1000], [-1000, 0, 1000], [1000, 0, 1000]),
+      s([-1000, 0, -1000], [1000, 0, 1000], [1000, 0, -1000]),
+      s([-800, 100, -200], [-590, 100, 200], [-800, 100, 200]),
+      s([-800, 100, -200], [-590, 100, -200], [-590, 100, 200]),
+    ];
+  };
+  const plate = (x: number): Surface[] => {
+    let a = 0xc0000000;
+    const s = (v1: [number, number, number], v2: [number, number, number], v3: [number, number, number]) =>
+      makeSurface(v1, v2, v3, { address: (a += 0x30) >>> 0, flags: DYN, index: 0x100000 + a })!;
+    return [
+      // top (floor) at 110, underside (ceiling) at 100: out of step-up reach
+      s([x, 110, -100], [x, 110, 100], [x + 200, 110, 100]),
+      s([x, 110, -100], [x + 200, 110, 100], [x + 200, 110, -100]),
+      s([x, 100, -100], [x + 200, 100, 100], [x, 100, 100]),
+      s([x, 100, -100], [x + 200, 100, -100], [x + 200, 100, 100]),
+    ];
+  };
+  const cells = (segs: InvisibleWallSegment[]): string[] =>
+    segs
+      .flatMap((g) => g.columns.map((c) => `${c.x},${c.z},${c.yLow},${c.yHigh}`))
+      .sort();
+  const opts = { boundary: 8192, skyCap: 400 };
+
+  it("leaves object surfaces out unless asked", () => {
+    const withPlate = [...level(), ...plate(400)];
+    expect(cells(findInvisibleWalls(withPlate, opts).segments)).toEqual(
+      cells(findInvisibleWalls(level(), opts).segments),
+    );
+  });
+
+  it("finds walls an object makes", () => {
+    const withPlate = [...level(), ...plate(400)];
+    const segs = findInvisibleWalls(withPlate, { ...opts, objects: true }).segments;
+    const byPlate = segs.filter((g) => g.blockerAddr >= 0xc0000000);
+    expect(byPlate.length).toBeGreaterThan(0);
+    for (const g of byPlate) {
+      expect(g.yLow).toBeCloseTo(0, 3); // Mario doesn't fit: blocked from the ground
+      expect(g.yHigh).toBeCloseTo(110, 3); // up to the plate top
+    }
+  });
+
+  it("a regional run spliced into the level run equals a whole-level run", () => {
+    const statics = level();
+    const objects = plate(400);
+    const whole = findInvisibleWalls([...statics, ...objects], { ...opts, objects: true, merge: false });
+    const base = findInvisibleWalls(statics, { ...opts, merge: false });
+    // The plate's bbox, grown by the probe's reach; only level geometry near
+    // it goes in, as the app sends it.
+    const m = probeReach(50);
+    const regions = regionsAround(objects, m);
+    expect(regions).toEqual([{ minX: 400 - m, maxX: 600 + m, minZ: -100 - m, maxZ: 100 + m }]);
+    const near = surfacesNear(statics, regions, m);
+    expect(near.length).toBeLessThan(statics.length); // the west leak is left out
+    const part = findInvisibleWalls([...near, ...objects], {
+      ...opts, objects: true, merge: false, regions,
+    });
+    const spliced = spliceRegions(base.segments, regions, part.segments);
+    expect(cells(spliced)).toEqual(cells(whole.segments));
+    // Not vacuous: the level's own leak survives outside, the plate's walls inside.
+    expect(spliced.some((g) => g.blockerAddr < 0xc0000000)).toBe(true);
+    expect(spliced.some((g) => g.blockerAddr >= 0xc0000000)).toBe(true);
+  });
+
+  it("doesn't approach from inside an object's own body", () => {
+    // A block sunk into the ground (y -200..200) with a shaft up its middle
+    // whose roof is at 100. The ground runs on under it, so the block's
+    // inside reads as standable and the shaft roof as a ceiling Mario walks
+    // into — but the block's top above and its bottom below enclose that
+    // ground: he can't be there.
+    let a = 0xc0000000;
+    const quad = (x0: number, x1: number, z0: number, z1: number, y: number, up: boolean): Surface[] => {
+      const s = (v1: [number, number, number], v2: [number, number, number], v3: [number, number, number]) =>
+        makeSurface(v1, v2, v3, { address: (a += 0x30) >>> 0, flags: DYN, index: 0x100000 + a, object: 0xd0000000 })!;
+      return up
+        ? [s([x0, y, z0], [x0, y, z1], [x1, y, z1]), s([x0, y, z0], [x1, y, z1], [x1, y, z0])]
+        : [s([x0, y, z0], [x1, y, z1], [x0, y, z1]), s([x0, y, z0], [x1, y, z0], [x1, y, z1])];
+    };
+    const block = [
+      ...quad(300, 700, -200, 200, 200, true), // top
+      ...quad(300, 700, -200, -100, -200, false), // bottom, around the shaft
+      ...quad(300, 700, 100, 200, -200, false),
+      ...quad(300, 400, -100, 100, -200, false),
+      ...quad(600, 700, -100, 100, -200, false),
+      ...quad(400, 600, -100, 100, 100, false), // the shaft's roof
+    ];
+    const roof = new Set(block.slice(-2).map((s) => s.address));
+    const run = (cull: boolean) =>
+      findInvisibleWalls([...level(), ...block], { ...opts, objects: true, cullInsideSolid: cull })
+        .segments.filter((g) => roof.has(g.blockerAddr));
+    expect(run(false).length).toBeGreaterThan(0); // what it would report
+    expect(run(true)).toEqual([]);
+  });
+
+  it("groups objects whose regions meet, and only those", () => {
+    const owned = (surfaces: Surface[], owner: number) => surfaces.map((s) => ({ ...s, object: owner }));
+    const m = probeReach(50);
+    const far = objectGroups([...owned(plate(-900), 1), ...owned(plate(400), 2)], m);
+    expect(far.map((g) => g.owners)).toEqual([[1], [2]]);
+    const near = objectGroups([...owned(plate(400), 3), ...owned(plate(600 + m), 4)], m);
+    expect(near).toHaveLength(1);
+    expect(near[0].owners).toEqual([3, 4]);
+    expect(near[0].surfaces).toHaveLength(8);
+    expect(regionsAround([...owned(plate(400), 3), ...owned(plate(600 + m), 4)], m)).toEqual(
+      near.map((g) => g.region),
+    );
   });
 });

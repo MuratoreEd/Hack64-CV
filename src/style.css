@@ -73,6 +73,38 @@ canvas {
   clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
 
+/* Fold/unfold caret at the end of a star / red-coin / secret row. */
+.hud label button.caret {
+  width: auto;
+  margin: 0; /* the count before it already pushes to the right edge */
+  padding: 0 6px;
+  background: none;
+  color: #9aa0ad;
+  font-size: 12px;
+  line-height: 18px;
+  border-radius: 4px;
+}
+
+.hud label button.caret:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.hud label button.caret:disabled {
+  color: #4a4f5c;
+  cursor: default;
+}
+
+.hud label button.caret:disabled:hover {
+  background: none;
+}
+
+.hud .swatch.marker-box {
+  background: #f2c218;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px #5a3d00;
+}
+
 /* Jump lists: one compact row per star / red coin, scrolling past ~6 rows. */
 .hud .jump-list {
   max-width: 300px;
@@ -319,6 +351,17 @@ canvas {
   color: #f87171;
 }
 
+/* Under "Object collision": its walls are probed only while the game is paused. */
+.hud .hint.object-walls {
+  margin: 0 0 6px 22px;
+  /* Wrap at the panel's width instead of widening it. */
+  width: 0;
+  min-width: calc(100% - 22px);
+}
+.hud .hint.object-walls.active {
+  color: #f5b342;
+}
+
 /* Per-kind anomaly sub-toggles, indented under the master "Invisible walls". */
 .hud label.sub {
   margin: 2px 0 2px 20px;
@@ -393,4 +436,388 @@ canvas {
 
 .hud .capture .hint {
   margin-top: 5px;
+}
+
+/* ROM panel: the open ROM's name, then level / area / act pickers. */
+.hud .rom-panel {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-left: 3px solid #2563eb;
+  background: rgba(37, 99, 235, 0.08);
+  border-radius: 4px;
+}
+
+.hud .rom-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #c2c6d2;
+  margin-bottom: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud .rom-panel button {
+  margin-bottom: 2px;
+}
+
+.hud .rom-panel select {
+  width: 100%;
+  margin: 2px 0;
+  padding: 3px 4px;
+  background: #2a2e3a;
+  color: #e5e7eb;
+  border: 1px solid #3a3f4e;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.hud .rom-panel select:disabled {
+  color: #6b7080;
+}
+
+.hud .rom-row {
+  display: flex;
+  gap: 4px;
+}
+
+.hud .rom-row select {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.hud .rom-panel .hint {
+  margin-top: 4px;
+  white-space: pre-line;
+}
+
+/* The "?" in the title: opens the collision guide. */
+.hud h1 {
+  display: flex;
+  align-items: baseline;
+}
+.hud h1 button.guide-btn {
+  width: 20px;
+  height: 20px;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border-radius: 50%;
+  background: #2a2e3a;
+  color: #c2c6d2;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  align-self: center;
+}
+.hud h1 button.guide-btn:hover {
+  background: #363b4a;
+}
+
+/* Inspector: a plain-language note, then a link into the guide. */
+.hud .insp-note {
+  margin-top: 5px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #c2c6d2;
+  width: 0;
+  min-width: 100%;
+}
+.hud button.insp-more {
+  width: auto;
+  margin: 6px 0 0;
+  padding: 0;
+  background: none;
+  color: #7aa7ff;
+  font-size: 11px;
+  text-decoration: underline;
+}
+.hud button.insp-more:hover {
+  background: none;
+  color: #a5c4ff;
+}
+
+/* The collision guide: a panel on the right, over the scene. */
+.info-panel {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
+  width: min(460px, calc(100% - 300px));
+  display: flex;
+  flex-direction: column;
+  background: rgba(20, 22, 30, 0.94);
+  border: 1px solid #2a2e3a;
+  border-radius: 8px;
+  backdrop-filter: blur(4px);
+  font-size: 13px;
+  z-index: 10;
+}
+.info-panel .info-head {
+  display: flex;
+  align-items: center;
+  padding: 10px 12px 8px 14px;
+  font-weight: 600;
+  font-size: 14px;
+  border-bottom: 1px solid #2a2e3a;
+}
+.info-panel .info-close {
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  color: #9aa0ad;
+  font-size: 18px;
+  line-height: 22px;
+  cursor: pointer;
+}
+.info-panel .info-close:hover {
+  background: #2a2e3a;
+  color: #e6e8ee;
+}
+.info-panel .info-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #2a2e3a;
+}
+.info-panel .info-nav button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  background: #2a2e3a;
+  color: #c2c6d2;
+  border: none;
+  border-radius: 10px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.info-panel .info-nav button:hover {
+  background: #363b4a;
+}
+.info-panel .info-nav button.active {
+  background: #2563eb;
+  color: #fff;
+}
+.info-panel .info-chip {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.info-panel .info-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 16px 16px;
+  line-height: 1.55;
+  color: #c2c6d2;
+  scrollbar-width: thin;
+  scrollbar-color: #363b4a transparent;
+}
+.info-panel h2 {
+  margin: 12px 0 2px;
+  font-size: 16px;
+  color: #e6e8ee;
+}
+.info-panel .info-lead {
+  margin: 0 0 6px;
+  color: #9aa0ad;
+}
+.info-panel h3 {
+  margin: 14px 0 4px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #9aa0ad;
+}
+.info-panel p {
+  margin: 0 0 8px;
+}
+
+/* A sub-option under a kind's toggle (leaky edges: include mild ones). */
+.hud label.sub.sub2 {
+  margin-left: 44px;
+  font-size: 11px;
+  color: #9aa0ad;
+}
+
+/* Leaky edges: 2D (strip on the wall) / 3D (cells in front) switch. */
+.hud .view-switch {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0 2px 44px;
+  font-size: 11px;
+  color: #9aa0ad;
+}
+.hud .view-switch span {
+  margin-right: 4px;
+  white-space: nowrap;
+}
+.hud .view-switch button {
+  width: auto;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0 7px;
+  font-size: 11px;
+  line-height: 17px;
+  border: 1px solid #4a5060;
+  border-radius: 4px;
+  background: transparent;
+  color: #9aa0ad;
+  cursor: pointer;
+}
+.hud .view-switch button.on {
+  background: #3a4256;
+  color: #e6e9f0;
+  border-color: #6a7390;
+}
+
+/* Screenshot mode (H): nothing over the 3D view but a note on how to leave,
+ * which fades out on its own. */
+#app.screenshot-mode > :not(canvas):not(.shot-note) {
+  display: none !important;
+}
+
+.shot-note {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  background: rgba(20, 22, 30, 0.82);
+  border: 1px solid #2a2e3a;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #c2c6d2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+
+.shot-note.shown {
+  opacity: 1;
+  transition: none;
+}
+
+/* Texture viewer (viewer/texturePanel.ts): the guide's frame, a big preview
+ * of the selected texture over a grid of all of them. */
+.tex-panel .tex-count {
+  margin-left: 8px;
+  font-weight: 400;
+  font-size: 12px;
+  color: #6b7080;
+}
+.tex-panel .tex-detail {
+  display: flex;
+  gap: 14px;
+  padding: 12px 14px;
+  border-bottom: 1px solid #2a2e3a;
+}
+.tex-panel .tex-preview {
+  flex: none;
+  width: 200px;
+  height: 200px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* Transparent texels over a checkerboard, pixels kept square. */
+.tex-panel canvas {
+  image-rendering: pixelated;
+  background: repeating-conic-gradient(#3a3f4d 0% 25%, #2a2e3a 0% 50%) 0 0 / 8px 8px;
+}
+.tex-panel .tex-meta {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #9aa0ad;
+  overflow-wrap: anywhere;
+}
+.tex-panel .tex-title {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 13px;
+  color: #e6e8ee;
+}
+.tex-panel .tex-meta button,
+.tex-panel .tex-bar button {
+  margin-top: 8px;
+  padding: 4px 10px;
+  background: #2563eb;
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.tex-panel .tex-meta button:hover,
+.tex-panel .tex-bar button:hover {
+  background: #1d4ed8;
+}
+.tex-panel .tex-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px 8px;
+  border-bottom: 1px solid #2a2e3a;
+}
+.tex-panel .tex-bar button {
+  background: #2a2e3a;
+  color: #c2c6d2;
+}
+.tex-panel .tex-bar button:hover {
+  background: #363b4a;
+}
+.tex-panel .tex-bar button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.tex-panel .tex-note {
+  margin-top: 8px;
+  font-size: 11px;
+  color: #6b7080;
+}
+.tex-panel .tex-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  align-content: start;
+  gap: 6px;
+  padding: 10px 12px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #363b4a transparent;
+}
+.tex-panel .tex-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  height: 84px;
+  padding: 6px 4px 4px;
+  background: #1a1d26;
+  border: 1px solid #2a2e3a;
+  border-radius: 6px;
+  color: #9aa0ad;
+  font-size: 10px;
+  cursor: pointer;
+}
+.tex-panel .tex-tile canvas {
+  margin: auto 0;
+}
+.tex-panel .tex-tile:hover {
+  border-color: #4b5263;
+}
+.tex-panel .tex-tile.active {
+  border-color: #2563eb;
+  background: #1e2433;
+}
+.tex-panel .tex-empty {
+  padding: 16px;
+  color: #9aa0ad;
+  line-height: 1.5;
 }
