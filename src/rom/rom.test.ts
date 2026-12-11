@@ -3,7 +3,8 @@ import { decompress, normalizeRom, romHeaderName } from "./romImage";
 import { listRomLevels, loadRomLevel, segmentBytes } from "./levelScript";
 import { findSpecialPresets, loadAreaTerrain } from "./terrain";
 import { detectCollisionScale } from "./scale";
-import { findSegment2 } from "./romSession";
+import { findSegment2, romEntrySpawn, type RomAreaLoad } from "./romSession";
+import type { ScriptObject } from "../objects/levelScript";
 import { parseSurfacePool, SurfaceKind } from "../collision/surface";
 import { makeSurface } from "../collision/geometry";
 import type { Vec3s } from "../collision/surface";
@@ -212,6 +213,7 @@ function miniRom(): Uint8Array {
     .u8(0x1f, 0x08, 1, 0).u32(0x0e000000) // AREA 1
     .u8(0x24, 0x18, 0x1f, 0x55).u16(100, 200, 300, -45, 90, 0).u32(0x00080000, 0x13002250)
     .u8(0x2e, 0x08, 0, 0).u32(0x0e000040)
+    .u8(0x26, 0x08, 0x0a, 9).u8(1, 0x0a, 0, 0) // WARP_NODE 0x0A -> level 9 area 1 node 0x0A
     .u8(0x20, 0x04, 0, 0) // END_AREA
     .u8(0x1f, 0x08, 2, 0).u32(0x0e000000)
     .u8(0x24, 0x18, 0x04, 0).u16(-5, 0, 5, 0, 0, 0).u32(0, 0x13003eac)
@@ -238,11 +240,49 @@ describe("level script from ROM", () => {
     ]);
     expect(L.models.get(0x55)).toEqual({ geo: 0x0e000080 });
     expect(L.marioStart).toEqual({ area: 1, yaw: 90, pos: { x: 1, y: 2, z: 3 } });
+    expect(L.warpNodes).toEqual([{ area: 1, id: 0x0a, destLevel: 9, destArea: 1, destNode: 0x0a }]);
     expect([...L.segments.keys()].sort((a, b) => a - b)).toEqual([0x0e, 0x13, 0x15, 0x19]);
     const at = segmentBytes(L.areas[0], L.areas[0].terrain!)!;
     expect(loadAreaTerrain(at.bytes, at.pos, null, null).count).toBe(1);
   });
   it("returns null for a level the ROM doesn't have", () => {
     expect(loadRomLevel(rom, 5)).toBeNull();
+  });
+});
+
+describe("entry spawn", () => {
+  const obj = (o: Partial<ScriptObject>): ScriptObject => ({
+    area: 1, acts: 0x1f, model: 0, pos: { x: 0, y: 0, z: 0 },
+    behParams: 0, behavior: 0, yaw: 0, angle: [0, 0, 0], ...o,
+  });
+  const load = (objects: ScriptObject[], nodes = [0x0a]): RomAreaLoad => ({
+    level: 9, area: 1, areas: [1, 2], objects, terrain: null,
+    marioStart: { area: 1, yaw: 135, pos: { x: -6558, y: 0, z: 6464 } },
+    warpNodes: nodes.map((id) => ({ area: 1, id, destLevel: 9, destArea: 1, destNode: id })),
+    source: null, models: new Map(), warnings: [],
+  });
+  const spin = 0x13002f74; // bhvSpinAirborneWarp
+  it("is the warp object on node 0x0A, not MARIO_POS", () => {
+    const L = load([
+      obj({ pos: { x: 9, y: 9, z: 9 }, behParams: 0x000a0000, behavior: 0x13003eac }), // red coin: not a warp
+      obj({ pos: { x: 1, y: 2, z: 3 }, behParams: 0x000b0000, behavior: spin }), // another node
+      obj({ pos: { x: 100, y: 2000, z: -300 }, behParams: 0x000a0000, behavior: spin, yaw: 90 }),
+      obj({ area: 2, pos: { x: 5, y: 5, z: 5 }, behParams: 0x000a0000, behavior: spin }), // other area
+    ]);
+    expect(romEntrySpawn(L, 1)).toEqual({ pos: { x: 100, y: 2000, z: -300 }, yaw: 90 });
+  });
+  it("follows the act, and the last placement wins", () => {
+    const L = load([
+      obj({ acts: 0x01, pos: { x: 1, y: 0, z: 0 }, behParams: 0x000a0000, behavior: spin }),
+      obj({ acts: 0x02, pos: { x: 2, y: 0, z: 0 }, behParams: 0x000a0000, behavior: spin }),
+      obj({ acts: 0x03, pos: { x: 3, y: 0, z: 0 }, behParams: 0x000a0000, behavior: spin }),
+    ]);
+    expect(romEntrySpawn(L, 1)?.pos.x).toBe(3);
+    expect(romEntrySpawn(L, 2)?.pos.x).toBe(3);
+    expect(romEntrySpawn(L, 4)).toBeNull();
+  });
+  it("is null without an entry node in the area", () => {
+    const L = load([obj({ behParams: 0x000a0000, behavior: spin })], [0x0b]);
+    expect(romEntrySpawn(L, 1)).toBeNull();
   });
 });

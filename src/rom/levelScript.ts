@@ -55,10 +55,23 @@ export interface RomLevel {
   /** Model id -> segmented geo layout (LOAD_MODEL_FROM_GEO) or display list
    * (LOAD_MODEL_FROM_DL), shared models included. */
   models: Map<number, { geo?: number; dl?: number; layer?: number }>;
-  /** Where Mario starts (MARIO_POS), if the script says. */
+  /** The script's MARIO_POS, if it has one. Not where Mario appears when
+   * he enters the course (that's the entry warp's object, see
+   * romSession.romEntrySpawn): hack tools leave it at Bob-omb Battlefield's
+   * in every level. */
   marioStart: { area: number; yaw: number; pos: { x: number; y: number; z: number } } | null;
+  /** Every WARP_NODE / PAINTING_WARP_NODE, all areas. */
+  warpNodes: RomWarpNode[];
   /** Things that didn't go to plan, for the user and for debugging. */
   warnings: string[];
+}
+
+export interface RomWarpNode {
+  area: number;
+  id: number;
+  destLevel: number;
+  destArea: number;
+  destNode: number;
 }
 
 const CMD = {
@@ -87,6 +100,8 @@ const CMD = {
   LOAD_MODEL_FROM_DL: 0x21,
   LOAD_MODEL_FROM_GEO: 0x22,
   OBJECT: 0x24,
+  WARP_NODE: 0x26,
+  PAINTING_WARP_NODE: 0x27,
   MARIO_POS: 0x2b,
   TERRAIN: 0x2e,
   ROOMS: 0x2f,
@@ -163,6 +178,7 @@ export function loadRomLevel(
   const objects: ScriptObject[] = [];
   const models = new Map<number, { geo?: number; dl?: number; layer?: number }>();
   let marioStart: RomLevel["marioStart"] = null;
+  const warpNodes: RomWarpNode[] = [];
 
   const loadSegment = (seg: number, start: number, end: number): boolean => {
     if (seg >= 0x20 || start >= end || end > rom.length || end - start > MAX_SEGMENT) {
@@ -366,6 +382,18 @@ export function loadRomLevel(
           });
         }
         break;
+      case CMD.WARP_NODE:
+      case CMD.PAINTING_WARP_NODE:
+        if (area >= 0 && size >= 8) {
+          warpNodes.push({
+            area,
+            id: bytes[pos + 2],
+            destLevel: bytes[pos + 3],
+            destArea: bytes[pos + 4],
+            destNode: bytes[pos + 5],
+          });
+        }
+        break;
       case CMD.MARIO_POS:
         if (size >= 12) {
           marioStart = {
@@ -411,7 +439,7 @@ export function loadRomLevel(
     }
   }
 
-  return { level, areas, objects, segments, models, marioStart, warnings };
+  return { level, areas, objects, segments, models, marioStart, warpNodes, warnings };
 }
 
 /** Where a per-area data bank lives, in levels built by older SM64 ROM

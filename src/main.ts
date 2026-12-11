@@ -78,6 +78,7 @@ import {
   courseOfLevel,
   loadRomArea,
   openRom,
+  romEntrySpawn,
   buildRomAreaModel,
   romObjectCollision,
   type RomAreaLoad,
@@ -1581,10 +1582,27 @@ function romObjects(
   };
 }
 
-/** Where Mario starts, when it's in the area on screen. */
+/** Where Mario lands entering the course into the area and act on screen:
+ * on the floor under the entry warp's object (hack tools put it 1000 units
+ * up and let him drop in). Without one, the script's MARIO_POS when it's in
+ * this area — only a fallback: tools leave it at (0, 0, 0) or at Bob-omb
+ * Battlefield's start in levels they never synced it for. */
 function romMarioStart(): Vec3 | null {
-  const m = romLoad?.marioStart;
-  return m && romView && m.area === romView.area ? m.pos : null;
+  if (!romLoad || !romView) return null;
+  const spawn = romEntrySpawn(romLoad, romView.act);
+  if (spawn) {
+    const p = spawn.pos;
+    if (!partition) return p;
+    const s = worldScale;
+    const hit = partition.findFloor(
+      worldToCollision(p.x, s),
+      worldToCollision(p.y, s),
+      worldToCollision(p.z, s),
+    );
+    return hit.surface ? { x: p.x, y: hit.height * s, z: p.z } : p;
+  }
+  const m = romLoad.marioStart;
+  return m && m.area === romView.area ? m.pos : null;
 }
 
 function syncRomPanel(): void {

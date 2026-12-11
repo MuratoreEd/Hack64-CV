@@ -8,7 +8,14 @@
 // same detectors read them unchanged.
 
 import { decompress, isCompressed, normalizeRom, romHeaderName } from "./romImage";
-import { listRomLevels, loadRomLevel, segmentBytes, type RomArea, type RomLevel } from "./levelScript";
+import {
+  listRomLevels,
+  loadRomLevel,
+  segmentBytes,
+  type RomArea,
+  type RomLevel,
+  type RomWarpNode,
+} from "./levelScript";
 import { walkGeoLayout } from "./geo";
 import { buildModelFrom, type LevelModel } from "../gfx/level";
 import {
@@ -260,6 +267,8 @@ export interface RomAreaLoad {
   objects: ScriptObject[];
   terrain: AreaTerrain | null;
   marioStart: RomLevel["marioStart"];
+  /** The level's warp nodes, all areas. */
+  warpNodes: RomWarpNode[];
   /** The area as the script left it (segments, geo layout), for the model. */
   source: RomArea | null;
   /** The level's models, by id (for the static pieces the model draws). */
@@ -296,10 +305,65 @@ export function loadRomArea(info: RomInfo, level: number, area: number | null): 
     objects: L.objects,
     terrain,
     marioStart: L.marioStart,
+    warpNodes: L.warpNodes,
     source: a ?? null,
     models: L.models,
     warnings,
   };
+}
+
+/** The warp node a course is entered through: every painting, pipe and
+ * hole into a course lands on node 0x0A, in vanilla and in hacks alike. */
+export const ENTRY_WARP_NODE = 0x0a;
+
+/** The game's sWarpBhvSpawnTable (US): the behaviors an object can have and
+ * still be a warp node's spawn point (load_obj_warp_nodes links an object to
+ * the node its second behavior param names only if its behavior is here). */
+const WARP_SPAWN_BEHAVIORS = new Set([
+  0x13000afc, // bhvDoorWarp
+  0x13003e3c, // bhvStar
+  0x13000720, // bhvExitPodiumWarp
+  0x13000780, // bhvWarp
+  0x130007a0, // bhvWarpPipe
+  0x1300075c, // bhvFadingWarp
+  0x13002f60, // bhvInstantActiveWarp
+  0x13002f64, // bhvAirborneWarp
+  0x13002f68, // bhvHardAirKnockBackWarp
+  0x13002f6c, // bhvSpinAirborneCircleWarp
+  0x13002f70, // bhvDeathWarp
+  0x13002f74, // bhvSpinAirborneWarp
+  0x13002f78, // bhvFlyingWarp
+  0x13002f94, // bhvSwimmingWarp
+  0x13002f7c, // bhvPaintingStarCollectWarp
+  0x13002f80, // bhvPaintingDeathWarp
+  0x13002f88, // bhvAirborneStarCollectWarp
+  0x13002f84, // bhvAirborneDeathWarp
+  0x13002f8c, // bhvLaunchStarCollectWarp
+  0x13002f90, // bhvLaunchDeathWarp
+]);
+
+/** Where Mario appears on entering the course into this area and act: the
+ * object the game links to the entry warp node (the last one placed wins,
+ * as in load_obj_warp_nodes). Null when the area has no such node or object
+ * (a hub, say); MARIO_POS is the best guess then. */
+export function romEntrySpawn(
+  load: RomAreaLoad,
+  act: number,
+): { pos: { x: number; y: number; z: number }; yaw: number } | null {
+  const node = load.warpNodes.find((n) => n.area === load.area && n.id === ENTRY_WARP_NODE);
+  if (!node) return null;
+  let spawn: ScriptObject | null = null;
+  for (const o of load.objects) {
+    if (
+      o.area === load.area &&
+      actsInclude(o.acts, act) &&
+      ((o.behParams >>> 16) & 0xff) === node.id &&
+      WARP_SPAWN_BEHAVIORS.has(o.behavior)
+    ) {
+      spawn = o;
+    }
+  }
+  return spawn ? { pos: spawn.pos, yaw: spawn.yaw ?? 0 } : null;
 }
 
 /** The area's textured model: its geo layout walked and its display lists
