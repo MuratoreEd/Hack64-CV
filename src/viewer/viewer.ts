@@ -103,8 +103,8 @@ export class Viewer {
   private marioMarker: THREE.Sprite | null = null;
   // Star / red-coin badges: one sprite per object, one shared material per
   // kind. Unlike Mario's badge they keep a constant size ON SCREEN, so they
-  // can be spotted from the far side of the level, and they draw through
-  // geometry for the same reason.
+  // can be spotted from the far side of the level, and they still draw
+  // through geometry for the same reason, but faded there (see xrayMaterial).
   private markerGroups: Record<MarkerKind, THREE.Group> = {
     star: new THREE.Group(),
     starAbsent: new THREE.Group(),
@@ -118,6 +118,19 @@ export class Viewer {
     boxAbsent: new THREE.Group(),
   };
   private markerMaterials: Partial<Record<MarkerKind, THREE.SpriteMaterial>> = {};
+  // Whether a badge is behind something is read from a depth-only render of
+  // the level (no badges, overlays or sky), made just before each frame. Its
+  // uniforms are shared by every badge material.
+  private xrayTarget = new THREE.WebGLRenderTarget(1, 1, {
+    depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType),
+  });
+  private xrayUniforms: XrayUniforms = {
+    uXrayDepth: { value: this.xrayTarget.depthTexture },
+    uXrayBias: { value: XRAY_BIAS },
+    uXrayLift: { value: XRAY_LIFT },
+    uXrayNear: { value: 10 },
+    uXrayDim: { value: XRAY_BEHIND_OPACITY },
+  };
   private zFlip: boolean;
   // Camera framing is explicit: the last derived bounds are kept so main.ts
   // can reframe() on a real level/area change, while mid-level geometry
@@ -530,6 +543,8 @@ export class Viewer {
   setModelScale(scale: number): void {
     if (scale === this.modelScale) return;
     this.modelScale = scale;
+    this.xrayUniforms.uXrayBias.value = XRAY_BIAS / scale;
+    this.xrayUniforms.uXrayLift.value = XRAY_LIFT / scale;
     this.updateModelTransform();
     this.applyFog(); // fog distances are world units / scale
   }
@@ -941,7 +956,7 @@ export class Viewer {
       // A small camera-facing badge — white disc with a red "M" — 1/20th the
       // radius of the old sphere, so the marker pinpoints exactly where Mario
       // is and which wall he's touching instead of swallowing the area.
-      // Drawn through geometry (no depth test) so he stays locatable.
+      // Drawn through geometry (faded there, see xrayMaterial) so he stays locatable.
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = 128;
       const g = canvas.getContext("2d")!;
@@ -957,7 +972,10 @@ export class Viewer {
       const map = new THREE.CanvasTexture(canvas);
       map.colorSpace = THREE.SRGBColorSpace;
       const marker = new THREE.Sprite(
-        new THREE.SpriteMaterial({ map, depthTest: false, fog: false }),
+        xrayMaterial(
+          new THREE.SpriteMaterial({ map, depthTest: false, fog: false }),
+          this.xrayUniforms,
+        ),
       );
       marker.scale.set(6, 6, 1); // radius 3: the old sphere's 60 / 20
       marker.renderOrder = 4; // above the anomaly boxes and highlight
@@ -975,7 +993,10 @@ export class Viewer {
     const group = this.markerGroups[kind];
     group.clear(); // sprites share one geometry and the kind's material
     if (points.length > 0) {
-      const material = (this.markerMaterials[kind] ??= markerMaterial(kind));
+      const material = (this.markerMaterials[kind] ??= xrayMaterial(
+        markerMaterial(kind),
+        this.xrayUniforms,
+      ));
       const zs = this.zFlip ? -1 : 1;
       for (const p of points) {
         const sprite = new THREE.Sprite(material);
@@ -1164,7 +1185,38 @@ export class Viewer {
     this.needsRender = false;
     // Keep the sky centered on the eye so it reads as infinitely far away.
     if (this.skyboxGroup) this.skyboxGroup.position.copy(this.camera.position);
+    this.renderXrayDepth();
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Render the level's depth alone into xrayTarget, for the badges to test
+   * against: what isn't level (badges, overlays, sky, grid) is hidden for the
+   * pass. Skipped when no badge is on screen to use it. */
+  private renderXrayDepth(): void {
+    const badges: THREE.Object3D[] = Object.values(this.markerGroups);
+    if (this.marioMarker) badges.push(this.marioMarker);
+    if (!badges.some((b) => b.visible && (b === this.marioMarker || b.children.length > 0))) {
+      return;
+    }
+    const hidden = [...badges, this.anomalyGroup, this.helpers];
+    if (this.skyboxGroup) hidden.push(this.skyboxGroup);
+    const was = hidden.map((o) => o.visible);
+    for (const o of hidden) o.visible = false;
+
+    // CSS-pixel resolution: one sample per badge needs no more.
+    const size = this.renderer.getSize(new THREE.Vector2());
+    const w = Math.max(1, Math.round(size.x));
+    const h = Math.max(1, Math.round(size.y));
+    if (this.xrayTarget.width !== w || this.xrayTarget.height !== h) {
+      this.xrayTarget.setSize(w, h);
+    }
+    this.xrayUniforms.uXrayNear.value = this.camera.near;
+    this.renderer.setRenderTarget(this.xrayTarget);
+    this.renderer.clear();
+    this.renderer.render(this.scene, this.camera);
+    this.renderer.setRenderTarget(null);
+
+    hidden.forEach((o, i) => (o.visible = was[i]));
   }
 }
 
@@ -1295,6 +1347,77 @@ function markerMaterial(kind: MarkerKind): THREE.SpriteMaterial {
     fog: false,
     sizeAttenuation: false,
   });
+}
+
+/** How much of a badge still shows when something is in front of it. */
+const XRAY_BEHIND_OPACITY = 0.3;
+
+/** A badge sits on its object's origin, usually right on a floor: the point
+ * tested for "is something in front of it" is lifted this many world units
+ * off it, and only counts as hidden when the nearest level surface on that
+ * line of sight is more than XRAY_BIAS world units (plus
+ * XRAY_BIAS_PER_DISTANCE of the distance, for depth-buffer precision) in
+ * front of it. */
+const XRAY_LIFT = 40;
+const XRAY_BIAS = 60;
+const XRAY_BIAS_PER_DISTANCE = 0.004;
+
+type XrayUniforms = {
+  uXrayDepth: { value: THREE.DepthTexture | null };
+  uXrayBias: { value: number };
+  uXrayLift: { value: number };
+  uXrayNear: { value: number };
+  uXrayDim: { value: number };
+};
+
+/** Fade a badge material's sprites as a whole when level geometry is in
+ * front of them. Each sprite reads, in its vertex shader, the level's depth
+ * (xrayTarget) at the one point it marks and compares it with that point's
+ * own depth, so a sprite is either full or faded, never cut in pieces by the
+ * floor it stands on. Still drawn without a depth test, as before. */
+function xrayMaterial(m: THREE.SpriteMaterial, uniforms: XrayUniforms): THREE.SpriteMaterial {
+  m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "void main() {",
+        `uniform sampler2D uXrayDepth;
+uniform float uXrayBias;
+uniform float uXrayLift;
+uniform float uXrayNear;
+uniform float uXrayDim;
+varying float vXray;
+void main() {`,
+      )
+      .replace(
+        "gl_Position = projectionMatrix * mvPosition;",
+        `gl_Position = projectionMatrix * mvPosition;
+	// The marked point, lifted off its floor, then pulled toward the eye by
+	// the bias (never past the near plane): hidden if the level is nearer.
+	vec4 xrayC = viewMatrix * vec4(modelMatrix[3].xyz + vec3(0.0, uXrayLift, 0.0), 1.0);
+	float xrayD = -xrayC.z;
+	vXray = 1.0;
+	if (xrayD > 0.0) {
+		float xrayTo = max(xrayD - uXrayBias - xrayD * ${XRAY_BIAS_PER_DISTANCE.toFixed(4)},
+			min(xrayD, uXrayNear * 1.01));
+		vec4 xrayClip = projectionMatrix * vec4(xrayC.xyz * (xrayTo / xrayD), 1.0);
+		vec3 xrayNdc = xrayClip.xyz / xrayClip.w;
+		if (all(lessThan(abs(xrayNdc.xy), vec2(1.0)))) {
+			float xrayScene = texture2D(uXrayDepth, xrayNdc.xy * 0.5 + 0.5).r;
+			if (xrayScene < xrayNdc.z * 0.5 + 0.5) vXray = uXrayDim;
+		}
+	}`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("void main() {", "varying float vXray;\nvoid main() {")
+      .replace(
+        "#include <alphatest_fragment>",
+        "diffuseColor.a *= vXray;\n\t#include <alphatest_fragment>",
+      );
+  };
+  // One program for every badge, whatever its kind.
+  m.customProgramCacheKey = () => "xray-sprite";
+  return m;
 }
 
 const FLY_KEYS = new Set([
