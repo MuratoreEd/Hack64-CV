@@ -5,9 +5,10 @@
 // tested, and it reproduces the game's exact per-cell scan order.
 //
 // The level boundary is HACK-DEPENDENT. Vanilla is [-8192, 8192] with 16x16
-// cells; hacks routinely extend it. We derive the boundary from the loaded
-// geometry (see deriveBoundary), defaulting to vanilla, and size the cells the
-// same way the game does (CELL_SIZE = 2*boundary / NUM_CELLS).
+// cells; hacks can extend it. The engine's code says what it is
+// (patchSignatures.ts boundary); when that isn't recognised it is guessed from
+// the loaded geometry (see deriveBoundary). Cells are sized the same way
+// the game does (CELL_SIZE = 2*boundary / NUM_CELLS).
 
 import type { Surface } from "./surface";
 import { SurfaceKind } from "./surface";
@@ -53,9 +54,10 @@ const STANDARD_BOUNDARIES = [0x2000, 0x4000, 0x8000];
  * power of two would otherwise flip it for as long as it sat there — moving
  * every cell border, and re-keying (so re-running) the probe each time.
  *
- * Geometry that pokes past the true boundary (registered into clamped edge
- * cells) can over-estimate this, but that is rare and only affects queries out
- * near the boundary, which the caller can override.
+ * Only a guess: geometry that pokes past the true boundary over-estimates it,
+ * and vanilla itself does that in five areas (Dire, Dire Docks, Shifting Sand
+ * Land, ...). That moves every cell border and lets queries past the edge, so
+ * pass the engine's own boundary whenever its code gives one.
  */
 export function deriveBoundary(surfaces: readonly Surface[]): number {
   let maxAbs = 0;

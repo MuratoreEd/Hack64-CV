@@ -39,10 +39,11 @@ export interface AreaDisplayList {
   addr: number;
   /** Drawing layer (flags >> 8): 1-3 opaque/decal, 4 alpha, 5+ transparent. */
   layer: number;
-  /** Where a placed model's list goes: turned `yaw` radians about +Y, moved
-   * to `pos`, then divided by `div` (the scale the model is shown at).
-   * Absent for terrain, which is drawn where it is. */
-  place?: { pos: { x: number; y: number; z: number }; yaw: number; div: number };
+  /** Where a placed model's list goes: through the object's `matrix` (row
+   * vectors, row-major 4x4, as the game builds it), then divided by `div`
+   * (the scale the model is shown at). Absent for terrain, which is drawn
+   * where it is. */
+  place?: { matrix: readonly number[]; div: number };
 }
 
 /** Collect the terrain display lists of the currently loaded area. Objects

@@ -86,17 +86,14 @@ export function buildModelFrom(ram: Ram, segs: number[], graph: AreaGraph): Leve
     // A placed model: drawn on its own, moved into place, then merged.
     const own = new Map<string, GfxBatch>();
     interpretDisplayList(ram, segs, dl.addr, dl.layer, own, textureCache, fogState);
-    const { pos, yaw, div } = dl.place;
-    const c = Math.cos(yaw);
-    const s = Math.sin(yaw);
+    const { matrix: m, div } = dl.place;
     for (const [key, b] of own) {
       const p = b.positions;
       for (let i = 0; i < p.length; i += 3) {
         const x = p[i];
+        const y = p[i + 1];
         const z = p[i + 2];
-        p[i] = (x * c + z * s + pos.x) / div;
-        p[i + 1] = (p[i + 1] + pos.y) / div;
-        p[i + 2] = (z * c - x * s + pos.z) / div;
+        for (let k = 0; k < 3; k++) p[i + k] = (x * m[k] + y * m[4 + k] + z * m[8 + k] + m[12 + k]) / div;
       }
       const into = batches.get(key);
       if (!into) batches.set(key, b);

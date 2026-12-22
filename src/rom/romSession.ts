@@ -22,6 +22,7 @@ import {
   findSpecialPresetTable,
   loadAreaTerrain,
   type AreaTerrain,
+  type SpecialObject,
   type SpecialPreset,
   type SpecialPresetTypes,
 } from "./terrain";
@@ -33,6 +34,7 @@ import { readStarNames, decodeText, type StarNames } from "../objects/starNames"
 import { Ram, US_SEGMENT_TABLE } from "../gfx/ram";
 import { actsInclude, type ScriptObject } from "../objects/levelScript";
 import type { AreaDisplayList } from "../gfx/graph";
+import { computedSineTable, readSineTable, rotateZxyAndTranslate } from "../objects/objectCollision";
 
 /** Vanilla level number -> course number (gLevelToCourseNumTable) and name.
  * Course 0 = not a course (castle, Bowser fights, ending). */
@@ -480,13 +482,17 @@ export function romObjectCollision(info: RomInfo, load: RomAreaLoad, act: number
   for (const sp of load.terrain?.specials ?? []) {
     const preset = info.specialPresets?.get(sp.preset);
     if (!preset) continue;
-    // SPTYPE 1, 2 and 4 read a byte yaw first; 0 and 3 spawn unrotated.
-    const yaw = preset.type === 1 || preset.type === 2 || preset.type === 4
-      ? convertRotation(sp.extra[0] ?? 0)
-      : 0;
-    place(preset.behavior, preset.model, sp.pos, [0, yaw, 0]);
+    place(preset.behavior, preset.model, sp.pos, [0, specialYaw(preset, sp), 0]);
   }
   return { objects, unreadable };
+}
+
+/** The yaw a special object spawns with, engine units: SPTYPE 1, 2 and 4 read
+ * a byte angle first; 0 and 3 spawn unrotated. */
+function specialYaw(preset: SpecialPreset, sp: SpecialObject): number {
+  return preset.type === 1 || preset.type === 2 || preset.type === 4
+    ? convertRotation(sp.extra[0] ?? 0)
+    : 0;
 }
 
 /** bhvStaticObject: scenery with nothing to do. Levels built like the
@@ -498,32 +504,34 @@ export function romObjectCollision(info: RomInfo, load: RomAreaLoad, act: number
 const BHV_STATIC_OBJECT = 0x13002a48;
 
 /** The display lists of the area's static scenery, each placed where its
- * object stands. */
-function staticPieces(
+ * object stands, by the same matrix its collision is placed by. */
+export function staticPieces(
   info: RomInfo,
   load: RomAreaLoad,
   act: number,
   ram: Ram,
   segs: number[],
 ): AreaDisplayList[] {
-  const placed: { model: number; pos: { x: number; y: number; z: number }; yaw: number }[] = [];
+  const placed: { model: number; pos: { x: number; y: number; z: number }; angle: readonly number[] }[] = [];
   for (const o of load.objects) {
     if (o.area !== load.area || o.behavior !== BHV_STATIC_OBJECT || !actsInclude(o.acts, act)) continue;
-    placed.push({ model: o.model, pos: o.pos, yaw: o.yaw ?? 0 });
+    placed.push({ model: o.model, pos: o.pos, angle: o.angle ?? [0, 0, 0] });
   }
   for (const sp of load.terrain?.specials ?? []) {
     const preset = info.specialPresets?.get(sp.preset);
     if (!preset || preset.behavior !== BHV_STATIC_OBJECT) continue;
-    // Special objects carry a byte angle when their type reads one.
-    const yaw = preset.type === 0 ? 0 : ((sp.extra[0] ?? 0) & 0xff) * (360 / 256);
-    placed.push({ model: preset.model, pos: sp.pos, yaw });
+    placed.push({ model: preset.model, pos: sp.pos, angle: [0, specialYaw(preset, sp), 0] });
   }
   const out: AreaDisplayList[] = [];
   const div = info.scale.scale || 1;
+  const sine = readSineTable(info.ram) ?? computedSineTable();
   for (const p of placed) {
     const m = load.models.get(p.model);
     if (!m) continue;
-    const place = { pos: p.pos, yaw: (p.yaw * Math.PI) / 180, div };
+    const place = {
+      matrix: rotateZxyAndTranslate([p.pos.x, p.pos.y, p.pos.z], p.angle, sine),
+      div,
+    };
     if (m.dl !== undefined) out.push({ addr: m.dl, layer: m.layer ?? 1, place });
     else if (m.geo !== undefined) {
       for (const dl of walkGeoLayout(ram, segs, m.geo).displayLists) out.push({ ...dl, place });

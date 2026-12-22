@@ -3,7 +3,8 @@ import { decompress, normalizeRom, romHeaderName } from "./romImage";
 import { listRomLevels, loadRomLevel, segmentBytes } from "./levelScript";
 import { findSpecialPresets, loadAreaTerrain } from "./terrain";
 import { detectCollisionScale } from "./scale";
-import { findSegment2, romEntrySpawn, type RomAreaLoad } from "./romSession";
+import { findSegment2, romEntrySpawn, staticPieces, type RomAreaLoad, type RomInfo } from "./romSession";
+import { Ram } from "../gfx/ram";
 import type { ScriptObject } from "../objects/levelScript";
 import { parseSurfacePool, SurfaceKind } from "../collision/surface";
 import { makeSurface } from "../collision/geometry";
@@ -284,5 +285,37 @@ describe("entry spawn", () => {
   it("is null without an entry node in the area", () => {
     const L = load([obj({ behParams: 0x000a0000, behavior: spin })], [0x0b]);
     expect(romEntrySpawn(L, 1)).toBeNull();
+  });
+});
+
+describe("staticPieces", () => {
+  it("places scenery by the matrix its collision is placed by", () => {
+    const bhv = 0x13002a48;
+    const preset = (type: number) => ({ type, defParam: 0, model: 5, behavior: bhv });
+    const info = {
+      ram: new Uint8Array(16),
+      scale: { shift: 0, scale: 1, at: null },
+      specialPresets: new Map([[1, preset(1)], [3, preset(3)]]),
+    } as unknown as RomInfo;
+    const pos = { x: 10, y: 20, z: 30 };
+    const load = {
+      area: 1,
+      objects: [{ area: 1, acts: 0x1f, model: 5, pos, behParams: 0, behavior: bhv, angle: [0x4000, 0, 0] }],
+      terrain: {
+        specials: [
+          { preset: 1, pos, extra: [0x3f] }, // rounded to an exact quarter turn
+          { preset: 3, pos, extra: [0x40, 0, 0] }, // three params, none a yaw
+        ],
+      },
+      models: new Map([[5, { dl: 0x80000100, layer: 1 }]]),
+    } as unknown as RomAreaLoad;
+    const near = staticPieces(info, load, 1, new Ram(new Uint8Array(16)), []).map((d) =>
+      d.place!.matrix.map((v) => Math.round(v * 1e4) / 1e4 + 0),
+    );
+    expect(near).toEqual([
+      [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 10, 20, 30, 1], // pitched
+      [0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 10, 20, 30, 1],
+      [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 20, 30, 1],
+    ]);
   });
 });

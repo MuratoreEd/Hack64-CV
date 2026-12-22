@@ -3,6 +3,7 @@ import { findMacroPresets, readMacroObjects, type MacroPreset } from "./macro";
 import { walkGeoLayout } from "./geo";
 import { Ram } from "../gfx/ram";
 import { buildModelFrom } from "../gfx/level";
+import { computedSineTable, rotateZxyAndTranslate } from "../objects/objectCollision";
 
 const be = (words: number[]): Uint8Array => {
   const out = new Uint8Array(words.length * 4);
@@ -116,7 +117,7 @@ describe("placed models", () => {
     const segs = new Array<number>(32).fill(0);
     const model = buildModelFrom(new Ram(ram), segs, {
       displayLists: [
-        { addr: 0x80000100, layer: 1, place: { pos: { x: 100, y: 0, z: 0 }, yaw: Math.PI / 2, div: 2 } },
+        { addr: 0x80000100, layer: 1, place: { matrix: rotateZxyAndTranslate([100, 0, 0], [0, 0x4000, 0], computedSineTable()), div: 2 } },
       ],
       background: null,
       perspective: null,

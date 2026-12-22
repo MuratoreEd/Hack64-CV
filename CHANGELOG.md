@@ -4,6 +4,28 @@ Versions follow [semver](https://semver.org/). The version lives in
 `src/version.ts`; `src/version.test.ts` fails if this file, `package.json` or
 `bridge/package.json` disagree with it.
 
+## 1.3.2 — 2026-12-22
+
+### Fixed
+
+- **The edge of the level is where the game puts it.** The level boundary was
+  guessed from the geometry, which came out twice too large in any normal-size
+  level with geometry past 8192 (5 areas of the original game, 12 in Extreme
+  Edition, 11 in Twisted Adventures). That moved every collision cell border
+  and probed space Mario can't enter: Extreme Edition's Bowser in the Dark
+  World showed 1280 columns of leaky wall past the edge. It is now read from
+  `find_floor`'s own bounds check, live and from a ROM; the guess remains only
+  for engines whose code isn't recognised. Extended-boundary (4x) hacks were
+  right before and are unchanged. (Where a floor visibly carries on past the
+  edge, the game still stops Mario there; that wall is not reported yet.)
+- Live: the world scale is read from the game's code, so a new level is
+  probed without waiting for Mario to stand somewhere that gives it away.
+  The measurement carries on as a cross-check.
+- ROM view: static scenery is placed by the same transform as its collision
+  (quarter turns exact, pitch and roll included).
+- Object collision is recoloured when the engine's wall threshold changes,
+  and a change of ceiling rule or scale counts as a different ROM.
+
 ## 1.3.1 — 2026-12-11
 
 ### Changed

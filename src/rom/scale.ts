@@ -28,10 +28,15 @@ export interface CollisionScale {
   at: number | null;
 }
 
+/** Where the engine segment sits in an RDRAM image. */
+export const ENGINE_IN_RDRAM = ENGINE_RAM & 0x1fffffff;
+
 /** The shift read_surface_data applies to vertex coordinates, found as a run
- * of nine back-to-back `sra rX, rX, k` (same register in and out, same k). */
-export function detectCollisionScale(rom: Uint8Array): CollisionScale {
-  const end = Math.min(rom.length, ENGINE_ROM + ENGINE_SIZE) - 4;
+ * of nine back-to-back `sra rX, rX, k` (same register in and out, same k).
+ * `engineAt` = where the engine segment is in `rom`: by default a ROM's
+ * place for it; ENGINE_IN_RDRAM for an RDRAM image. */
+export function detectCollisionScale(rom: Uint8Array, engineAt = ENGINE_ROM): CollisionScale {
+  const end = Math.min(rom.length, engineAt + ENGINE_SIZE) - 4;
   const sraK = (o: number): number => {
     const w = ((rom[o] << 24) | (rom[o + 1] << 16) | (rom[o + 2] << 8) | rom[o + 3]) >>> 0;
     // SPECIAL (op 0), funct SRA (3), rs 0, rd == rt.
@@ -39,12 +44,12 @@ export function detectCollisionScale(rom: Uint8Array): CollisionScale {
     if (((w >>> 11) & 31) !== ((w >>> 16) & 31)) return -1;
     return (w >>> 6) & 31;
   };
-  for (let o = ENGINE_ROM; o + 9 * 4 <= end; o += 4) {
+  for (let o = engineAt; o + 9 * 4 <= end; o += 4) {
     const k = sraK(o);
     if (k < 1 || k > 4) continue;
     let n = 1;
     while (n < 9 && sraK(o + n * 4) === k) n++;
-    if (n === 9) return { shift: k, scale: 1 << k, at: ENGINE_RAM + (o - ENGINE_ROM) };
+    if (n === 9) return { shift: k, scale: 1 << k, at: ENGINE_RAM + (o - engineAt) };
   }
   return { shift: 0, scale: 1, at: null };
 }

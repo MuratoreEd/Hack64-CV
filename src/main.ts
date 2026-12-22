@@ -223,7 +223,14 @@ let scaleCandidate: number | null = null;
 let scaleStreak = 0;
 const SCALE_STREAK = 2;
 const scaleKey = () => `${levelKey}|${geometryKey}`;
-const scaleVerified = () => levelKey !== "" && scaleVerifiedFor === scaleKey();
+/** The engine's code says the scale outright, for every level: no level needs
+ * a measurement then. The measurement goes on as a cross-check, and only a
+ * long run of disagreement overrules the code. */
+let codeScaleOverruled = false;
+const CODE_SCALE_STREAK = 20;
+const scaleFromCode = () => sigScale !== null && !codeScaleOverruled;
+const scaleVerified = () =>
+  levelKey !== "" && (scaleFromCode() || scaleVerifiedFor === scaleKey());
 
 // --- Collision engine (profile) --------------------------------------------
 // ROM-level collision patches change real behavior (see collision/profile.ts),
@@ -248,6 +255,9 @@ let sigWalls: WallModel | null = null;
 let sigThreshold: number | null = null;
 let sigSelect: FloorSelect | null = null;
 let sigCeilSelect: FloorSelect | null = null;
+/** The world scale and the level boundary, from the engine's code. */
+let sigScale: number | null = null;
+let sigBoundary: number | null = null;
 let walkThreshold: number | null = null;
 let observedSelect: FloorSelect | null = null;
 let selectCandidate: FloorSelect | null = null;
@@ -278,7 +288,13 @@ function profileVerdict(): ProfileVerdict {
     (wallThreshold === PATCHED_PROFILE.wallThreshold ? "extreme" : "first");
   const ceilSelect = sigCeilSelect ?? "first";
   return {
-    profile: { wallThreshold, walls, select, ceilSelect },
+    profile: {
+      wallThreshold,
+      walls,
+      select,
+      ceilSelect,
+      ...(sigBoundary !== null && { boundary: sigBoundary }),
+    },
     known:
       threshold !== null || sigWalls !== null || sigSelect !== null || observedSelect !== null,
     thresholdSource:
@@ -308,7 +324,8 @@ function applyProfile(): void {
     p.wallThreshold === a.wallThreshold &&
     p.walls === a.walls &&
     p.select === a.select &&
-    p.ceilSelect === a.ceilSelect
+    p.ceilSelect === a.ceilSelect &&
+    p.boundary === a.boundary
   ) {
     return;
   }
@@ -336,9 +353,18 @@ function rebuildPartition(): void {
     select: activeProfile.select,
     ceilSelect: activeProfile.ceilSelect,
     walls: activeProfile.walls,
+    boundary: activeProfile.boundary,
     edgeMargin: 1 / worldScale,
   });
   debug.partition = partition;
+}
+
+function setWorldScale(scale: number): void {
+  worldScale = scale;
+  scaleCandidate = null;
+  scaleStreak = 0;
+  rebuildPartition(); // Frame's edge margin is 1/scale
+  syncObjectCollision(); // object vertices are scaled too
 }
 
 /** World units (what the game reports) → the scene's collision space. */
@@ -927,7 +953,8 @@ function syncObjectCollision(): void {
     objectNames = solid.names;
     objectByAddr = new Map(built.surfaces.map((s) => [s.address >>> 0, s]));
     objectByIndex = new Map(built.surfaces.map((s) => [s.index, s]));
-    const key = objectSurfacesKey(built.surfaces);
+    // The threshold decides which are walls, so how they are coloured.
+    const key = `${activeProfile.wallThreshold}|${objectSurfacesKey(built.surfaces)}`;
     if (key !== objectSurfacesShown) {
       objectSurfacesShown = key;
       viewer.setObjectSurfaces(built.surfaces);
@@ -1181,6 +1208,7 @@ let wasAttached = true;
  * identity + level model — instead of trusting what was learned before. */
 function distrustSession(): void {
   gfxKey = "";
+  codeScaleOverruled = false;
   solidTracker.reset();
   // Another ROM may be loaded now: what was read from the old one is void.
   romCache.clear();
@@ -1266,17 +1294,23 @@ const client = new LiveClient(bridgeUrl, {
       (sigWalls !== null && sig.walls !== null && sig.walls !== sigWalls) ||
       (sigThreshold !== null && sig.wallThreshold !== null &&
         sig.wallThreshold !== sigThreshold) ||
-      (sigSelect !== null && sig.floorSelect !== null && sig.floorSelect !== sigSelect)
+      (sigSelect !== null && sig.floorSelect !== null && sig.floorSelect !== sigSelect) ||
+      (sigCeilSelect !== null && sig.ceilSelect !== null && sig.ceilSelect !== sigCeilSelect) ||
+      (sigScale !== null && sig.scale !== null && sig.scale !== sigScale)
     ) {
       // Different code than before: a different ROM. What the oracle observed
       // about the old one no longer applies.
       observedSelect = null;
       selectStreak = 0;
+      codeScaleOverruled = false;
     }
     sigWalls = sig.walls;
     sigThreshold = sig.wallThreshold;
     sigSelect = sig.floorSelect;
     sigCeilSelect = sig.ceilSelect;
+    sigScale = sig.scale;
+    sigBoundary = sig.boundary;
+    if (sigScale !== null && !codeScaleOverruled && sigScale !== worldScale) setWorldScale(sigScale);
     const snap = readPoolFromRdram(bytes);
     if (snap) {
       const surfaces = parseSurfacePool(
@@ -1356,12 +1390,13 @@ const client = new LiveClient(bridgeUrl, {
         scaleCandidate = detected;
         scaleStreak = 1;
       }
-      if (scaleStreak >= SCALE_STREAK) {
-        worldScale = detected;
+      if (scaleStreak >= (scaleFromCode() ? CODE_SCALE_STREAK : SCALE_STREAK)) {
+        if (scaleFromCode()) {
+          console.warn(`world scale: the code says ${sigScale}, the game measures ${detected}`);
+          codeScaleOverruled = true;
+        }
         scaleVerifiedFor = scaleKey();
-        scaleCandidate = null;
-        rebuildPartition(); // Frame's edge margin is 1/scale
-        syncObjectCollision(); // object vertices are scaled too
+        setWorldScale(detected);
       }
     }
     viewer.setModelScale(worldScale);
@@ -1468,6 +1503,9 @@ function browseRom(): void {
   sigThreshold = info.signatures.wallThreshold;
   sigSelect = info.signatures.floorSelect;
   sigCeilSelect = info.signatures.ceilSelect;
+  sigScale = info.signatures.scale;
+  sigBoundary = info.signatures.boundary;
+  codeScaleOverruled = false;
   walkThreshold = null;
   observedSelect = null;
   selectCandidate = null;
@@ -1697,6 +1735,9 @@ function leaveRom(): void {
   sigThreshold = null;
   sigSelect = null;
   sigCeilSelect = null;
+  sigScale = null;
+  sigBoundary = null;
+  codeScaleOverruled = false;
   walkThreshold = null;
   observedSelect = null;
   snapshotSeen = false;

@@ -73,6 +73,9 @@ export interface CollisionProfile {
    * hack seen keeps the vanilla ceiling loop). */
   ceilSelect?: FloorSelect;
   walls: WallModel;
+  /** LEVEL_BOUNDARY_MAX in collision units, read from the engine's code.
+   * Absent = not known: guessed from the geometry (deriveBoundary). */
+  boundary?: number;
 }
 
 /** Unmodified SM64 (n64decomp/sm64). */

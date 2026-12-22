@@ -238,10 +238,10 @@ describe("detectPatchSignatures (the patcher's own edits, read from RAM)", () =>
     v.setUint32(JAL1, jal(0x80401000));
     v.setUint32(JAL2, jal(0x80401000));
     expect(detectPatchSignatures(r)).toEqual({
-      walls: null, wallThreshold: null, floorSelect: null, ceilSelect: null,
+      walls: null, wallThreshold: null, floorSelect: null, ceilSelect: null, scale: null, boundary: null,
     });
     expect(detectPatchSignatures(new Uint8Array(0x100))).toEqual({
-      walls: null, wallThreshold: null, floorSelect: null, ceilSelect: null,
+      walls: null, wallThreshold: null, floorSelect: null, ceilSelect: null, scale: null, boundary: null,
     });
   });
 
@@ -283,5 +283,35 @@ describe("detectPatchSignatures (the patcher's own edits, read from RAM)", () =>
     expect(detectPatchSignatures(withLoops(odd, [0, 0]))).toMatchObject({
       floorSelect: null, ceilSelect: null,
     });
+  });
+
+  // find_floor's bounds check: `slti at, reg, imm` for x > -max, x < max, z...
+  const withBounds = (lo: number, hi: number, shift = 0): Uint8Array => {
+    const r = ram({ threshold: 0.01 });
+    const v = new DataView(r.buffer);
+    const slti = (reg: number, imm: number): number =>
+      ((0x0a << 26) | (reg << 21) | (1 << 16) | (imm & 0xffff)) >>> 0;
+    v.setUint32(0x381978, slti(11, lo));
+    v.setUint32(0x381984, slti(11, hi));
+    v.setUint32(0x38199c, slti(12, lo));
+    v.setUint32(0x3819a8, slti(12, hi));
+    if (shift) {
+      [16, 17, 18, 19, 20, 21, 22, 23, 13].forEach((reg, i) =>
+        v.setUint32(0x382ca8 + i * 4, ((reg << 16) | (reg << 11) | (shift << 6) | 3) >>> 0),
+      );
+    }
+    return r;
+  };
+
+  it("reads the level boundary and the scale", () => {
+    expect(detectPatchSignatures(withBounds(-8191, 8192))).toMatchObject({ scale: 1, boundary: 8192 });
+    // Extended boundaries: the whole s16 range in world units, shifted by 2.
+    expect(detectPatchSignatures(withBounds(-32768, 32767, 2))).toMatchObject({ scale: 4, boundary: 8192 });
+  });
+
+  it("doesn't guess at a bounds check it can't explain", () => {
+    // An extended engine that scales some way we don't know.
+    expect(detectPatchSignatures(withBounds(-32768, 32767))).toMatchObject({ scale: null, boundary: null });
+    expect(detectPatchSignatures(withBounds(-8191, 16384))).toMatchObject({ scale: null, boundary: null });
   });
 });
