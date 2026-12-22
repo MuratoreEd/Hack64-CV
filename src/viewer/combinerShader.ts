@@ -14,27 +14,33 @@ attribute vec4 aEnv;
 attribute vec4 aFogColor;
 attribute vec2 aFog;
 uniform float uScale;
+uniform vec4 uFogDepth;
 varying vec4 vUv;
 varying vec4 vShade;
 varying vec4 vPrim;
 varying vec4 vEnv;
 varying vec4 vFogColor;
-varying vec2 vFog;
-varying float vEye;
+varying float vFog;
 void main() {
   vUv = aUv;
   vShade = aShade;
   vPrim = aPrim;
   vEnv = aEnv;
   vFogColor = aFogColor;
-  vFog = aFog;
+  vFog = 0.0;
 #ifdef FLAT
-  vEye = -1.0;
   gl_Position = vec4(position.xy, 0.0, 1.0);
 #else
   vec4 eye = modelViewMatrix * vec4(position, 1.0);
   eye.xyz += aOffset * uScale;
-  vEye = eye.z / uScale;
+  // The RSP's fog: a line in the depth the game's own projection gives, per
+  // corner and cut off there; big triangles look different per pixel. None
+  // behind the eye.
+  float z = eye.z / uScale;
+  if (uFogDepth.w > 0.0 && z < 0.0) {
+    float depth = (z * uFogDepth.x + uFogDepth.y) / (z * uFogDepth.z);
+    vFog = clamp((depth * aFog.x + aFog.y) / 255.0, 0.0, 1.0);
+  }
   gl_Position = projectionMatrix * eye;
 #endif
 }`;
@@ -42,7 +48,6 @@ void main() {
 const HEAD = /* glsl */ `
 uniform sampler2D uTex0;
 uniform sampler2D uTex1;
-uniform vec4 uFogDepth;
 uniform float uAlphaRef;
 uniform float uGhost;
 uniform vec4 uFlat;
@@ -51,8 +56,7 @@ varying vec4 vShade;
 varying vec4 vPrim;
 varying vec4 vEnv;
 varying vec4 vFogColor;
-varying vec2 vFog;
-varying float vEye;
+varying float vFog;
 `;
 
 /** Below this much coverage a cut-out edge isn't drawn. */
@@ -98,15 +102,7 @@ export function fragmentShader(m: FrameMaterial, flat: boolean): string {
   if (m.alphaRef > 0) out.push("  if (c.a < uAlphaRef) discard;");
   if (m.blend === "cutout") out.push(`  if (c.a < ${CUTOUT}) discard;`);
   if (m.blend !== "blend") out.push("  c.a = 1.0;");
-  if (m.fog) {
-    // The RSP's fog: a line in the depth the game's own projection gives.
-    out.push(
-      "  if (uFogDepth.w > 0.0 && vEye < 0.0) {",
-      "    float z = (vEye * uFogDepth.x + uFogDepth.y) / (vEye * uFogDepth.z);",
-      "    c.rgb = mix(c.rgb, vFogColor.rgb, clamp((z * vFog.x + vFog.y) / 255.0, 0.0, 1.0));",
-      "  }",
-    );
-  }
+  if (m.fog) out.push("  c.rgb = mix(c.rgb, vFogColor.rgb, vFog);");
   out.push("  c.a *= uGhost;", "  gl_FragColor = c;", "}");
   return out.join("\n");
 }

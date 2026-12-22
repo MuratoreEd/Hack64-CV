@@ -670,7 +670,8 @@ export class FrameInterpreter {
     // 32-bit texels are split over the two halves of texture memory.
     const row = t.line * (t.siz === 3 ? 16 : 8);
     const stride = row >= natural ? row : natural;
-    const linear = ((this.modeH >>> 12) & 3) !== 0;
+    // Copy mode (the HUD) moves texels as they are, whatever the filter says.
+    const linear = ((this.modeH >>> 12) & 3) !== 0 && ((this.modeH >>> 20) & 3) < 2;
     const tlut =
       t.fmt !== 2 ? 0 : t.siz === 0 ? this.palettes[t.palette] : this.palettes[0];
     const key =

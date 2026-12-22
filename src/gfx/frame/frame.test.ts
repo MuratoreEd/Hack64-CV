@@ -202,6 +202,17 @@ describe("frame interpreter: how things look", () => {
     expect(m.every((x) => x.depthTest)).toBe(true);
   });
 
+  it("smooths textures, except in copy mode", () => {
+    const image = [
+      0xfd100000, 0x80150000, 0xf5100000, 0x07000000, 0xf3000000, 0x070ff000,
+      0xf5100800, 0x00010040, 0xf2000000, 0x0003c03c,
+    ];
+    const rect = [0xe4040040, 0x00000000, 0xb4000000, 0, 0xb3000000, 0x10000400];
+    const mode = (cycle: number): number[] => [0xba001402, cycle << 20, 0xba000c02, 0x2000];
+    const s = run(mem(), ...image, 0xfcffffff, 0xfffcf279, ...mode(0), ...rect, ...mode(2), ...rect);
+    expect(s.draws.map((d) => d.material.tex0?.linear)).toEqual([true, false]);
+  });
+
   it("reads the two combiner cycles", () => {
     // G_CC_MODULATERGB, both cycles: (texel0 - 0) * shade + 0, alpha shade.
     const [a, b] = combineFields(0x121824, 0xff33ffff >>> 0);
