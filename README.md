@@ -25,6 +25,9 @@ every wall reproduces on its own and gets drawn exactly where the game would sto
 - **Live game view** — while connected, the game's own picture every frame (Mario, objects,
   water, everything), placed in the world so you can fly around in it beside the invisible
   walls, or look through the game's camera (G).
+- **Show walls in game** — Project64 itself draws the invisible walls while you play, in the
+  colors picked in the viewer. Off by default: it is the one feature that writes to the
+  game's memory (never the ROM or your save file).
 - **Textured level view** — the game's real geometry, parsed straight from its display
   lists and textures in RAM, with faithful vertex lighting.
 - **Skybox** — the loaded sky panorama, reconstructed from RAM.
@@ -61,6 +64,10 @@ to your own machine:
   viewer's own page, or the Vite dev server), because WebSockets are exempt
   from the browser's same-origin policy and any site you happen to have open
   could otherwise ask the bridge for a RAM dump.
+
+The bridge writes to the game's memory only while "Show walls in game" is on. A page can
+ask for shapes and colors, not for an address or raw bytes: the bridge decides where they
+go, and takes them out again when the page closes.
 
 Nothing is ever sent off your machine — there is no telemetry, no update check
 and no outbound connection of any kind. You can re-check both properties on a
@@ -125,8 +132,9 @@ Project64 (RDRAM) --ReadProcessMemory--> Node bridge (koffi) --WebSocket--> Web 
 - **`src/gfx/`** — parses the game's Fast3D display lists, textures, and skybox out of
   an RAM snapshot for the textured view.
 - **`src/viewer/`** — the Three.js renderer and UI.
+- **`src/ingame/`** — turns the invisible walls into a few flat pieces for the game to draw.
 - **`bridge/`** — the local Node server that reads Project64's RAM and streams
-  surfaces + game state to the web app.
+  surfaces + game state to the web app; `gameWalls.ts` draws walls inside the game.
 
 The level boundary and partition geometry are **derived per level** from the loaded
 geometry rather than hardcoded, so boundary-extended hacks work correctly.

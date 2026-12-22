@@ -11,6 +11,7 @@
 import { Ram } from "./ram";
 import { multiply, rotateXyz, scaled } from "./frame/matrix";
 import type { Mat4 } from "./frame/state";
+import { WALLS_TAG, WALLS_TAG_AT } from "../ingame/tag";
 
 /** US address of gCurrentArea (struct Area*) — validated live; the Area's
  * GraphNodeRoot pointer sits at +0x04. (The gAreas array candidate at
@@ -93,6 +94,7 @@ export function collectAreaDisplayLists(ram: Ram): AreaDisplayList[] | null {
     const type = ram.s16(node) & 0xffff;
     const flags = ram.s16(node + 2) & 0xffff;
     if (type === TYPE_OBJECT) return; // dynamic objects: not terrain
+    if (ram.ok(node, WALLS_TAG_AT + 4) && ram.u32(node + WALLS_TAG_AT) === WALLS_TAG) return; // ours
     if (!(flags & 1)) return; // GRAPH_RENDER_ACTIVE
     if (type === 0x00b && !showsUpClose(ram.s16(node + 0x14), ram.s16(node + 0x16))) return;
     let place = parent;

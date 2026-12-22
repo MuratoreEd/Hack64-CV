@@ -52,6 +52,7 @@ import { LiveClient } from "./net/liveClient";
 import { BRIDGE_DEFAULT_PORT } from "./net/protocol";
 import type { StateMessage } from "./net/protocol";
 import { SURFACE_FLAG_DYNAMIC, SURFACE_STRUCT_SIZE } from "./collision/constants";
+import { wallGroups } from "./ingame/wallShapes";
 import { columnSpan, worldToCollision } from "./collision/queries";
 import { buildCapture, captureFilename, downloadCapture } from "./corpus/capture";
 import {
@@ -129,6 +130,10 @@ const hud = createHud(app, viewer, {
   onObjectCollision: (on) => {
     objectCollisionOn = on;
     updateObjectGroups();
+  },
+  onWallsInGame: (on) => {
+    wallsInGame = on;
+    syncWallsInGame();
   },
   onMildLeaks: (on) => {
     showMildLeaks = on;
@@ -1087,6 +1092,38 @@ function pumpObjectProbe(): void {
   );
 }
 
+// --- Walls in the game --------------------------------------------------------
+// With the switch on, the bridge has the game draw the walls on screen here:
+// same kinds, same colours. It gets all of them, and picks the nearest itself
+// when there are too many: this page may well be hidden behind the game, where
+// the browser hardly lets it run.
+let wallsInGame = false;
+let wallsQueued = false;
+/** The stage the walls on screen were found in. */
+let wallsStage = { level: 0, area: 0 };
+viewer.onAnomaliesChange = syncWallsInGame;
+
+function syncWallsInGame(): void {
+  if (wallsQueued) return;
+  wallsQueued = true;
+  queueMicrotask(() => {
+    wallsQueued = false;
+    if (romView || !gameThere || (!wallsInGame && !wallsSent)) return;
+    wallsSent = wallsInGame;
+    const { segments, scale } = viewer.shownAnomalies;
+    client.send({
+      type: "walls",
+      on: wallsInGame,
+      ...wallsStage,
+      groups: wallsInGame ? wallGroups(segments, scale, (k) => viewer.shownAnomalyColor(k)) : [],
+    });
+  });
+}
+/** The bridge has been told to draw them, over this connection. */
+let wallsSent = false;
+/** Connected, and the bridge has Project64. */
+let gameThere = false;
+
 /** The level probe's result with the object groups' spliced in. */
 function showProbe(): void {
   const base = staticResult;
@@ -1110,6 +1147,7 @@ function showProbe(): void {
   const shown = showMildLeaks ? segments : segments.filter((s) => !mild(s));
   hud.setMildLeaks(mildCount);
   const result: ProbeResult = { ...base, segments: shown };
+  if (lastState) wallsStage = { level: lastState.level, area: lastState.area };
   viewer.setAnomalies(shown, probedScale);
   // A pick that is still on screen stays picked.
   if (pickedSegment && shown.includes(pickedSegment)) viewer.highlightSegment(pickedSegment);
@@ -1347,6 +1385,11 @@ const client = new LiveClient(bridgeUrl, {
     if (connected && !wasConnected) distrustSession();
     wasConnected = connected;
     if (!connected) {
+      gameThere = false;
+      wallsSent = false;
+      hud.setWallsInGame(null);
+    }
+    if (!connected) {
       // Nothing is being measured any more: don't leave a verdict on screen
       // that looks live.
       hud.setOracle(null);
@@ -1374,7 +1417,15 @@ const client = new LiveClient(bridgeUrl, {
       framesEverShown = false;
       framesMissed = 0;
     }
-    wasAttached = attached;
+    wasAttached = gameThere = attached;
+    if (!attached) wallsSent = false;
+    hud.setWallsInGame(attached ? { type: "walls", state: "waiting", detail: "", shown: 0, total: 0 } : null);
+    if (attached) syncWallsInGame();
+  },
+  onWalls: (status) => {
+    if (romView || !gameThere) return;
+    if (status.state === "off") wallsInGame = wallsSent = false; // another window has them now
+    hud.setWallsInGame(status);
   },
   onSurfaces: (surfaces, staticsSame) => {
     if (romView) return;

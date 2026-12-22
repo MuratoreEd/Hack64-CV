@@ -6,6 +6,7 @@
 // Commands are documented where they are handled. Encodings from the
 // decomp's include/PR/gbi.h (F3D variant).
 
+import { WALLS_TAG } from "../../ingame/tag";
 import { Ram } from "../ram";
 import { GEO, renderMode } from "./material";
 import { identity, invertRigid, multiply, readFixedMatrix, sameMatrix } from "./matrix";
@@ -188,6 +189,8 @@ export class FrameInterpreter {
       if (op === 0x06) {
         // G_DL: call (0) or jump (1)
         const to = this.resolve(w1);
+        // Our own walls, drawn in the game: the viewer has them already.
+        if (ram.ok(to, 8) && ram.u32(to + 4) === WALLS_TAG && ram.u32(to) === 0xe7000000) continue;
         if (((w0 >>> 16) & 0xff) === 0) {
           if (back.length >= 64) {
             this.scene.truncated = true;

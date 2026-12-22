@@ -1,6 +1,7 @@
 // DOM overlay: connect button, connection status, live level/area/Mario info,
 // the "core vs game" oracle panel, and per-kind visibility toggles with counts.
 
+import type { WallsStatus } from "../net/protocol";
 import type { Viewer, MarkerKind } from "./viewer";
 import { SurfaceKind } from "../collision/surface";
 import {
@@ -123,6 +124,8 @@ export interface HudCallbacks {
   onObjectCollision?(on: boolean): void;
   /** Show the mild leaky edges too (see setMildLeaks). */
   onMildLeaks?(on: boolean): void;
+  /** Draw the walls inside the game, or stop. */
+  onWallsInGame?(on: boolean): void;
 }
 
 /** The ROM panel: which ROM is open and, while browsing it, the pickers. */
@@ -158,6 +161,9 @@ export interface Hud {
   /** How many leaky edges are mild (their strip covers under a third of the
    * face); 0 hides the option. */
   setMildLeaks(count: number): void;
+  /** How drawing the walls inside the game is going; null hides the switch
+   * (no game to draw them in). */
+  setWallsInGame(status: WallsStatus | null): void;
   /** `pos` null: no Mario line. `posLabel` names what `pos` is ("mario"). */
   setContext(
     level: number,
@@ -680,6 +686,49 @@ export function createHud(
   hud.appendChild(mildLabel);
   let mildTotal = 0;
 
+  // The walls drawn by the game itself. The only switch here that changes the
+  // game, so it always starts off.
+  const inGameLabel = document.createElement("label");
+  inGameLabel.className = "sub";
+  const inGameCheckbox = document.createElement("input");
+  inGameCheckbox.type = "checkbox";
+  inGameCheckbox.checked = false;
+  const inGameName = document.createElement("span");
+  inGameName.textContent = "Show walls in game";
+  inGameLabel.title =
+    "Project64 itself draws these walls, in the colors picked here. This is the only thing " +
+    "in this tool that writes to the game's memory; switching it off, or closing this page, " +
+    "takes them out again. The ROM and your save file aren't touched.";
+  inGameLabel.append(inGameCheckbox, inGameName);
+  inGameLabel.style.display = "none";
+  hud.appendChild(inGameLabel);
+  const inGameLine = document.createElement("div");
+  inGameLine.className = "hint object-walls";
+  inGameLine.style.display = "none";
+  hud.appendChild(inGameLine);
+  const showInGameLine = (status: WallsStatus): void => {
+    const on = inGameCheckbox.checked;
+    inGameLine.style.display = on ? "" : "none";
+    if (!on) return;
+    const { state, shown, total, detail } = status;
+    const failed = state === "failed";
+    inGameLine.classList.toggle("error", failed);
+    const now = failed
+      ? `Can't draw them: ${detail}.`
+      : state === "on"
+        ? shown < total
+          ? `Drawing the ${shown} pieces nearest to Mario, of ${total}.`
+          : `Drawing all ${total} pieces.`
+        : state === "searching"
+          ? "Looking for memory the game doesn't use…"
+          : "On. No walls to draw here right now.";
+    inGameLine.textContent = `${now} A savestate made while this is on keeps the walls in it.`;
+  };
+  inGameCheckbox.addEventListener("change", () => {
+    callbacks.onWallsInGame?.(inGameCheckbox.checked);
+    showInGameLine({ type: "walls", state: "searching", detail: "", shown: 0, total: 0 });
+  });
+
   const probeLine = document.createElement("div");
   probeLine.className = "hint";
   probeLine.style.display = "none";
@@ -928,6 +977,12 @@ export function createHud(
       mildTotal = count;
       mildLabel.style.display = count > 0 ? "" : "none";
       mildCount.textContent = mildCheckbox.checked ? `${count}` : `${count} hidden`;
+    },
+    setWallsInGame(status) {
+      inGameLabel.style.display = status ? "" : "none";
+      if (status?.state === "off") inGameCheckbox.checked = false;
+      if (status) showInGameLine(status);
+      else inGameLine.style.display = "none";
     },
     setObjectWalls(state, rom) {
       let text = "";

@@ -791,6 +791,7 @@ export class Viewer {
   setAnomalies(segments: InvisibleWallSegment[], worldScale = 1): void {
     this.anomalyScale = worldScale;
     this.lastAnomalies = segments;
+    this.onAnomaliesChange?.();
     for (const mesh of this.anomalyMeshes.values()) {
       this.anomalyGroup.remove(mesh);
       mesh.geometry.dispose();
@@ -857,13 +858,28 @@ export class Viewer {
     }
   }
 
+  /** The walls, or how they're shown, changed. */
+  onAnomaliesChange: (() => void) | null = null;
+
+  /** What's on screen of a kind: its colour, or null while it is hidden. */
+  shownAnomalyColor(kind: InvisibleWallKind): number | null {
+    if (!this.anomalyGroup.visible || this.anomalyKindVisible.get(kind) === false) return null;
+    return this.anomalyKindColor.get(kind) ?? ANOMALY_KIND_COLOR[kind];
+  }
+
+  get shownAnomalies(): { segments: readonly InvisibleWallSegment[]; scale: number } {
+    return { segments: this.lastAnomalies, scale: this.anomalyScale };
+  }
+
   setAnomaliesVisible(visible: boolean): void {
     this.anomalyGroup.visible = visible;
+    this.onAnomaliesChange?.();
     this.needsRender = true;
   }
 
   setAnomalyKindVisible(kind: InvisibleWallKind, visible: boolean): void {
     this.anomalyKindVisible.set(kind, visible);
+    this.onAnomaliesChange?.();
     const mesh = this.anomalyMeshes.get(kind);
     if (mesh) mesh.visible = visible;
     this.needsRender = true;
@@ -873,6 +889,7 @@ export class Viewer {
    * anomaly rebuild keeps the choice. */
   setAnomalyKindColor(kind: InvisibleWallKind, color: number): void {
     this.anomalyKindColor.set(kind, color);
+    this.onAnomaliesChange?.();
     const mesh = this.anomalyMeshes.get(kind);
     if (mesh) (mesh.material as THREE.MeshBasicMaterial).color.setHex(color);
     this.needsRender = true;

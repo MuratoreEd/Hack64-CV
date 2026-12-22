@@ -2,7 +2,7 @@
 // canonicalizing PJ64's byte order to big-endian (N64 native). What the bytes
 // mean is src/net/gameState.ts's business.
 
-import { ProcessMemory } from "./win32.js";
+import { ProcessMemory, ProcessWriter } from "./win32.js";
 import { Ram } from "../../src/gfx/ram.js";
 import { readPoolRef } from "../../src/net/gameState.js";
 
@@ -65,6 +65,23 @@ export class Rdram {
    * place. */
   canonicalize(bytes: Buffer): void {
     if (this.order === "dword") bytes.swap32();
+  }
+
+  /** For writing whole words to RDRAM (gameWalls.ts). */
+  openWriter(): { words(addr: number, values: Uint32Array): void; close(): void } {
+    const out = new ProcessWriter(this.proc.pid);
+    return {
+      words: (addr, values) => {
+        const at = addr & RDRAM_MASK;
+        if (at % 4 !== 0 || at + values.length * 4 > 0x800000) throw new Error("not a place to write to");
+        const buf = Buffer.alloc(values.length * 4);
+        values.forEach((v, i) =>
+          this.order === "dword" ? buf.writeUInt32LE(v, i * 4) : buf.writeUInt32BE(v, i * 4),
+        );
+        out.write(this.base + BigInt(at), buf);
+      },
+      close: () => out.close(),
+    };
   }
 
   u32(addr: number): number {

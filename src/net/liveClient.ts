@@ -2,7 +2,7 @@
 // game's memory from the streamed changes, reads each frame out of it
 // (liveFrames.ts) and forwards it to the viewer.
 
-import type { ServerMessage, ClientMessage } from "./protocol";
+import type { ServerMessage, ClientMessage, WallsStatus } from "./protocol";
 import { LiveFrames, type FrameHandlers } from "./liveFrames";
 import { decodeRamFrame } from "./ramFrame";
 
@@ -12,6 +12,8 @@ export interface LiveHandlers extends FrameHandlers {
   onStatus(text: string, connected: boolean, active: boolean): void;
   /** Whether the bridge currently has Project64 (and if not, why). */
   onBridge?(attached: boolean, detail: string): void;
+  /** How drawing walls in the game is going. */
+  onWalls?(status: WallsStatus): void;
   /** A range of the cartridge ROM that was asked for, or null if the bridge
    * has no ROM image (or the range is outside it). */
   onRom?(offset: number, length: number, bytes: Uint8Array | null): void;
@@ -149,6 +151,8 @@ export class LiveClient {
     }
     if (msg.type === "bridge") {
       this.handlers.onBridge?.(msg.attached, msg.detail);
+    } else if (msg.type === "walls") {
+      this.handlers.onWalls?.(msg);
     } else if (msg.type === "rom") {
       const bytes = msg.base64 ? new Uint8Array(base64ToArrayBuffer(msg.base64)) : null;
       this.handlers.onRom?.(

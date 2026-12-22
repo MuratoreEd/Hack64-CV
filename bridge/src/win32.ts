@@ -1,5 +1,6 @@
 // Minimal Win32 process-memory access via koffi FFI (no native build step).
-// Exposes: find the Project64 PID, open it, read memory, and enumerate regions.
+// Exposes: find the Project64 PID, open it, read memory, enumerate regions, and
+// (for gameWalls.ts alone) write.
 
 import koffi from "koffi";
 
@@ -11,6 +12,9 @@ const OpenProcess = kernel32.func(
 const CloseHandle = kernel32.func("bool CloseHandle(uint64 hObject)");
 const ReadProcessMemory = kernel32.func(
   "bool ReadProcessMemory(uint64 hProcess, uint64 lpBaseAddress, void *lpBuffer, size_t nSize, void *lpNumberOfBytesRead)",
+);
+const WriteProcessMemory = kernel32.func(
+  "bool WriteProcessMemory(uint64 hProcess, uint64 lpBaseAddress, const void *lpBuffer, size_t nSize, void *lpNumberOfBytesWritten)",
 );
 const VirtualQueryEx = kernel32.func(
   "size_t VirtualQueryEx(uint64 hProcess, uint64 lpAddress, void *lpBuffer, size_t dwLength)",
@@ -30,6 +34,8 @@ const MAX_PATH = 260;
 
 const PROCESS_QUERY_INFORMATION = 0x0400;
 const PROCESS_VM_READ = 0x0010;
+const PROCESS_VM_OPERATION = 0x0008;
+const PROCESS_VM_WRITE = 0x0020;
 const MEM_COMMIT = 0x1000;
 
 export interface MemoryRegion {
@@ -97,6 +103,27 @@ export class ProcessMemory {
   *committedRegions(minSize: bigint): Generator<MemoryRegion> {
     for (const r of this.regions()) {
       if (r.state === MEM_COMMIT && r.size >= minSize) yield r;
+    }
+  }
+
+  close(): void {
+    CloseHandle(this.handle);
+  }
+}
+
+/** Writing to a process: a handle of its own, so that everything else here
+ * can only read, and nothing can write until someone asks for this. */
+export class ProcessWriter {
+  private handle: bigint;
+
+  constructor(pid: number) {
+    this.handle = BigInt(OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_WRITE, false, pid));
+    if (this.handle === 0n) throw new Error("Windows doesn't let this program write to Project64");
+  }
+
+  write(addr: bigint, buf: Buffer): void {
+    if (!WriteProcessMemory(this.handle, addr, buf, buf.length, null)) {
+      throw new Error(`WriteProcessMemory failed at 0x${addr.toString(16)} (${buf.length} bytes)`);
     }
   }
 

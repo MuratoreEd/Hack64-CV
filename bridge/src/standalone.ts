@@ -15,7 +15,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { WebSocketServer } from "ws";
 import { LOOPBACK_HOST, verifyClient } from "./wsGuard.js";
-import { startBridgeSession } from "./session.js";
+import { startBridgeSession, stopOnExit } from "./session.js";
 import { parsePort } from "./args.js";
 import { APP_VERSION as VERSION } from "../../src/version.js";
 
@@ -158,7 +158,7 @@ async function main(): Promise<void> {
     console.log('then click "Connect to Project64" in the browser.');
     console.log("");
     console.log("Keep this window open while you use the viewer.");
-    startBridgeSession(wss);
+    stopOnExit(startBridgeSession(wss));
     if (!noOpen) openBrowser(url);
   });
 }

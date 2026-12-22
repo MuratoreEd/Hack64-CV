@@ -15,13 +15,16 @@
 //   - Viewers acknowledge what they have taken in. One that falls behind is
 //     simply not sent to until it catches up, and then gets the difference in
 //     one go: nothing queues, and what it shows is never old news.
+//   - Walls in the game (gameWalls.ts) are drawn for one viewer at a time, the
+//     last to ask, and only for as long as it stays.
 
 import { WebSocket, type WebSocketServer } from "ws";
 import { ProcessMemory, findProject64Pid, setFineTimers } from "./win32.js";
 import { discoverRom, type RomImage } from "./rom.js";
 import { discoverRdram, type Rdram } from "./rdram.js";
 import { FrameWatch } from "./frameWatch.js";
-import type { BridgeMessage, ClientMessage, ServerMessage } from "../../src/net/protocol.js";
+import { GameWalls, checkWallsMessage } from "./gameWalls.js";
+import type { BridgeMessage, ClientMessage, ServerMessage, WallsMessage, WallsStatus } from "../../src/net/protocol.js";
 
 /** How often to look for a finished frame while someone is watching. */
 const POLL_MS = 2;
@@ -29,6 +32,8 @@ const POLL_MS = 2;
 const AFTER_FRAME_MS = 16;
 /** How often to look for Project64, or for a viewer. */
 const IDLE_MS = 100;
+/** How often the walls in the game are looked after. */
+const WALLS_MS = 30;
 const ATTACH_RETRY_MS = 2000;
 const WAIT_LOG_MS = 10000;
 /** Messages a viewer may have been sent and not acknowledged: one on its way
@@ -45,6 +50,17 @@ interface ViewerSync {
   inFlight: number[];
 }
 
+/** Take the walls out of the game before the program ends: Ctrl+C, or its
+ * window being closed (Windows allows a few seconds for that). */
+export function stopOnExit(stop: () => void): void {
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const) {
+    process.on(signal, () => {
+      stop();
+      process.exit(0);
+    });
+  }
+}
+
 /** Run the bridge on an existing WebSocket server. Returns a stop function. */
 export function startBridgeSession(wss: WebSocketServer): () => void {
   // `rom`: the ROM image in the emulator's memory — looked for on the first
@@ -53,12 +69,18 @@ export function startBridgeSession(wss: WebSocketServer): () => void {
     proc: ProcessMemory;
     rd: Rdram;
     watch: FrameWatch;
+    walls: GameWalls;
     rom?: RomImage | null;
   } | null = null;
   let nextAttachTry = 0;
   let lastWaitLog = 0;
   let waitingFor = "looking for Project64";
   let viewers = new WeakMap<WebSocket, ViewerSync>();
+  /** Who wants walls in the game, and which. Outlives Project64's closing. */
+  let wallsFor: WebSocket | null = null;
+  let wallsWanted: WallsMessage | null = null;
+  let wallsSaid = "";
+  let wallsLooked = 0;
 
   const send = (ws: WebSocket, msg: ServerMessage): void => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
@@ -74,6 +96,26 @@ export function startBridgeSession(wss: WebSocketServer): () => void {
       if (ws.readyState === WebSocket.OPEN) ws.send(json);
     }
   };
+  const WALLS_OFF: WallsStatus = { type: "walls", state: "off", detail: "", shown: 0, total: 0 };
+  /** Tell the viewer they are for how the walls are doing, if that changed. */
+  const sayWalls = (): void => {
+    if (!wallsFor || !attached) return;
+    const status = attached.walls.status;
+    const said = JSON.stringify(status);
+    if (said === wallsSaid) return;
+    wallsSaid = said;
+    send(wallsFor, status);
+  };
+  const setWalls = (ws: WebSocket, m: WallsMessage): void => {
+    if (!m.on && ws !== wallsFor) return;
+    if (wallsFor && wallsFor !== ws) send(wallsFor, WALLS_OFF); // taken over
+    wallsSaid = "";
+    wallsFor = m.on ? ws : null;
+    wallsWanted = m.on ? m : null;
+    attached?.walls.set(wallsWanted);
+    sayWalls();
+  };
+
   /** Bring one viewer up to date, if it can take it and there is news. */
   const sync = (ws: WebSocket): void => {
     if (!attached || ws.readyState !== WebSocket.OPEN) return;
@@ -110,7 +152,10 @@ export function startBridgeSession(wss: WebSocketServer): () => void {
         throw new Error("load a US SM64 ROM and enter a level");
       }
       try {
-        attached = { proc, rd, watch: new FrameWatch(rd) };
+        const watch = new FrameWatch(rd);
+        const walls = new GameWalls(rd, watch.log, () => rd.openWriter());
+        walls.set(wallsWanted);
+        attached = { proc, rd, watch, walls };
       } catch (err) {
         proc.close();
         throw err;
@@ -139,6 +184,7 @@ export function startBridgeSession(wss: WebSocketServer): () => void {
   function detach(reason: string): void {
     if (!attached) return;
     console.log(`Lost Project64 (${reason}) - waiting for it to come back.`);
+    attached.walls.close();
     try {
       attached.proc.close();
     } catch {
@@ -172,8 +218,13 @@ export function startBridgeSession(wss: WebSocketServer): () => void {
         return;
       }
       if (!msg || typeof msg !== "object") return;
-      if (!attached) return; // the viewer gets data once Project64 is back
       try {
+        if (msg.type === "walls") {
+          const m = checkWallsMessage(msg);
+          if (m) setWalls(ws, m);
+          return;
+        }
+        if (!attached) return; // the viewer gets data once Project64 is back
         if (msg.type === "ack") {
           const v = viewers.get(ws);
           if (!v) return;
@@ -209,7 +260,14 @@ export function startBridgeSession(wss: WebSocketServer): () => void {
         detach((err as Error).message);
       }
     });
-    ws.on("close", () => console.log("viewer disconnected"));
+    ws.on("close", () => {
+      console.log("viewer disconnected");
+      try {
+        setWalls(ws, { type: "walls", on: false, level: 0, area: 0, groups: [] });
+      } catch (err) {
+        detach((err as Error).message);
+      }
+    });
   });
 
   let stopped = false;
@@ -234,6 +292,15 @@ export function startBridgeSession(wss: WebSocketServer): () => void {
         wait = IDLE_MS;
       }
     }
+    if (attached && Date.now() - wallsLooked >= WALLS_MS) {
+      wallsLooked = Date.now();
+      try {
+        attached.walls.tick(wallsLooked);
+        sayWalls();
+      } catch (err) {
+        detach((err as Error).message);
+      }
+    }
     timer = setTimeout(tick, wait);
   };
   timer = setTimeout(tick, 0);
@@ -243,6 +310,7 @@ export function startBridgeSession(wss: WebSocketServer): () => void {
     clearTimeout(timer);
     setFineTimers(false);
     if (attached) {
+      attached.walls.close();
       try {
         attached.proc.close();
       } catch {

@@ -18,7 +18,7 @@ import {
 import { Ram } from "../../src/gfx/ram.js";
 import { readState } from "../../src/net/gameState.js";
 import { LOOPBACK_HOST, verifyClient } from "./wsGuard.js";
-import { startBridgeSession } from "./session.js";
+import { startBridgeSession, stopOnExit } from "./session.js";
 import { parsePort } from "./args.js";
 import { APP_VERSION } from "../../src/version.js";
 
@@ -99,7 +99,7 @@ function main(): void {
     });
     wss.on("listening", () => {
       console.log(`WebSocket bridge listening on ws://${LOOPBACK_HOST}:${port}`);
-      startBridgeSession(wss);
+      stopOnExit(startBridgeSession(wss));
     });
   } catch (err) {
     console.error("Error:", (err as Error).message);

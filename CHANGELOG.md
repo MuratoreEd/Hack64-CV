@@ -4,6 +4,24 @@ Versions follow [semver](https://semver.org/). The version lives in
 `src/version.ts`; `src/version.test.ts` fails if this file, `package.json` or
 `bridge/package.json` disagree with it.
 
+## 1.5.0 — 2026-12-22
+
+### Added
+
+- **Show walls in game.** A switch under "Invisible walls" that has Project64
+  itself draw them, see-through and with the right depth, in the colors and
+  kinds picked in the viewer. It follows level changes and savestates by
+  itself. Up to 1024 pieces are drawn, the ones nearest to Mario; most levels
+  have fewer in all. A wall is drawn as flat sheets within 4 units of the
+  exact cells the viewer shows, and a leaky wall as its strip.
+  - Off by default, and the only thing in this tool that writes to the game's
+    memory: a block of expansion memory the game leaves empty, and one link to
+    it. Switching it off, closing the page or closing the tool takes them out
+    again. The ROM and the save file aren't touched.
+  - A savestate made while it is on keeps the walls in it. To get them out,
+    load it and switch this on and off again.
+  - Needs Memory Size set to 8 MB in Project64.
+
 ## 1.4.0 — 2026-12-22
 
 ### Added

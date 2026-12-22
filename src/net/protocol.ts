@@ -104,7 +104,21 @@ export interface RomMessage {
   base64: string;
 }
 
-export type ServerMessage = BridgeMessage | RomMessage;
+/** How drawing walls in the game is going, to the viewer that asked for it, on
+ * change. `off` only when another viewer has taken over. */
+export interface WallsStatus {
+  type: "walls";
+  /** off; looking for memory nothing uses; ready, with nothing to draw for
+   * the level the game is in; drawing; given up (see `detail`). */
+  state: "off" | "searching" | "waiting" | "on" | "failed";
+  /** When failed: why, in plain words. */
+  detail: string;
+  /** Pieces drawn, and pieces there are. */
+  shown: number;
+  total: number;
+}
+
+export type ServerMessage = BridgeMessage | RomMessage | WallsStatus;
 
 /** A RamFrame has been taken in. The bridge keeps few of them on the way at
  * once, so a viewer that is busy is sent the newest state when it is ready
@@ -121,4 +135,24 @@ export interface RomRequestMessage {
   length: number;
 }
 
-export type ClientMessage = AckMessage | RomRequestMessage;
+/** Flat pieces of wall in one colour: twelve whole numbers each, x, y, z of
+ * four corners in order round the edge, in the game's world units. */
+export interface WallGroup {
+  /** 0xRRGGBB. */
+  color: number;
+  quads: number[];
+}
+
+/** Draw these walls inside the game, in this level and area; or, `on` false,
+ * stop. A shape and a colour is all a viewer can say: where in the game's
+ * memory anything goes, and what is written there, is the bridge's business.
+ * The walls go away when the viewer that asked for them does. */
+export interface WallsMessage {
+  type: "walls";
+  on: boolean;
+  level: number;
+  area: number;
+  groups: WallGroup[];
+}
+
+export type ClientMessage = AckMessage | RomRequestMessage | WallsMessage;
