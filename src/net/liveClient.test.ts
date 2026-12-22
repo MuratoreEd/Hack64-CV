@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { LiveClient, type LiveHandlers } from "./liveClient";
+import { encodeRamFrame } from "./ramFrame";
 import { parsePort } from "../../bridge/src/args";
 
 /** Just enough of the browser's WebSocket for the client to drive. */
@@ -11,7 +12,7 @@ class FakeSocket {
   onopen: (() => void) | null = null;
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
-  onmessage: ((e: { data: string }) => void) | null = null;
+  onmessage: ((e: { data: string | ArrayBuffer }) => void) | null = null;
   constructor(readonly url: string) {
     FakeSocket.instances.push(this);
   }
@@ -144,36 +145,36 @@ describe("LiveClient connection lifecycle", () => {
     ]);
   });
 
-  it("forwards the object list, and drops one without a list in it", () => {
-    const seen: number[] = [];
+  it("takes in a memory frame and acknowledges it", () => {
+    const levels: number[] = [];
     const client = new LiveClient("ws://test", {
       onStatus: () => {},
       onSurfaces: () => {},
-      onState: () => {},
+      onState: (s) => levels.push(s.level),
       onRdram: () => {},
-      onObjects: (m) => seen.push(m.objects.length),
     });
     client.connect();
     const ws = FakeSocket.instances[0];
     ws.open();
-    const objects = [[22, 0x800f6fbc, 8607, 4581, 5399, 0x04000000]];
-    ws.onmessage?.({
-      data: JSON.stringify({ type: "objects", course: 15, behaviorBase: 0xf3180, objects }),
-    });
-    ws.onmessage?.({ data: JSON.stringify({ type: "objects", course: 15 }) });
-    expect(seen).toEqual([1]);
+    const info = { seq: 7, gameFrame: 1, ramSize: 0x400000, full: true, coherent: true };
+    const msg = encodeRamFrame(info, [0x32d], (_, into) => new DataView(into.buffer, into.byteOffset).setInt16(0xdf8, 15));
+    ws.onmessage?.({ data: msg.buffer as ArrayBuffer });
+    expect(levels).toEqual([15]);
+    expect(ws.sent).toEqual(['{"type":"ack","seq":7}']);
+    ws.onmessage?.({ data: new ArrayBuffer(64) }); // junk: neither taken nor acknowledged
+    expect(ws.sent).toHaveLength(1);
   });
 
   it("only sends while the socket is open", () => {
     const { client } = setup();
-    client.send({ type: "rdram" }); // not connected: dropped, not thrown
+    client.send({ type: "rom", offset: 0, length: 4 }); // not connected: dropped, not thrown
     client.connect();
     const ws = FakeSocket.instances[0];
-    client.send({ type: "rdram" }); // still connecting
+    client.send({ type: "rom", offset: 0, length: 4 }); // still connecting
     expect(ws.sent).toHaveLength(0);
     ws.open();
-    client.send({ type: "rdram" });
-    expect(ws.sent).toEqual(['{"type":"rdram"}']);
+    client.send({ type: "rom", offset: 0, length: 4 });
+    expect(ws.sent).toEqual(['{"type":"rom","offset":0,"length":4}']);
   });
 });
 

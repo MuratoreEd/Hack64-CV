@@ -11,10 +11,12 @@ import {
   discoverRdram,
   dumpRegions,
   dumpDiagnostics,
-  readState,
+  readRdramSnapshot,
   readSurfacePool,
   type Rdram,
 } from "./rdram.js";
+import { Ram } from "../../src/gfx/ram.js";
+import { readState } from "../../src/net/gameState.js";
 import { LOOPBACK_HOST, verifyClient } from "./wsGuard.js";
 import { startBridgeSession } from "./session.js";
 import { parsePort } from "./args.js";
@@ -46,7 +48,7 @@ function runDump(): void {
 }
 
 function printState(rd: Rdram): void {
-  const state = readState(rd);
+  const state = readState(new Ram(readRdramSnapshot(rd)));
   const pool = readSurfacePool(rd);
   console.log("--- SM64 live state ---");
   console.log(`level ${state.level}, area ${state.area}`);

@@ -4,6 +4,24 @@ Versions follow [semver](https://semver.org/). The version lives in
 `src/version.ts`; `src/version.test.ts` fails if this file, `package.json` or
 `bridge/package.json` disagree with it.
 
+## Unreleased
+
+### Changed
+
+- **Live mode follows the game frame by frame**: 30 updates a second instead
+  of 10. The bridge waits for the game to finish a frame, reads the whole
+  memory once while it idles, and sends only the 4 KB pages that changed, so
+  Mario, the objects and the collision always belong to the same moment.
+- Mario's badge glides between game frames instead of stepping.
+- When only object surfaces move, only those are filed and drawn again.
+
+### Fixed
+
+- Moving objects made the graphics driver recompile three shaders on every
+  redraw, around 30 ms each time and much worse spikes.
+- In the game's menus the last level's surface memory holds other data; it was
+  parsed and shown as collision. The last real level now stays up.
+
 ## 1.3.2 — 2026-12-22
 
 ### Fixed

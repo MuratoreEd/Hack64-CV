@@ -115,6 +115,11 @@ export interface PartitionOptions {
   /** Frame's patch only: its edge margin (`radius - 1.0f`) in collision units —
    * 1 on a regular ROM, 1/worldScale on an extended-boundary one. */
   edgeMargin?: number;
+  /** Take the level's cells from this partition instead of filing the level
+   * again: `surfaces` then holds object surfaces only. For a pool whose
+   * objects move every frame. Must have been built with the same options (a
+   * different boundary or cell count is refused), without `accel`. */
+  staticsFrom?: SpatialPartition;
 }
 
 /** Fine bins per axis inside one partition cell. */
@@ -181,15 +186,17 @@ export class SpatialPartition {
     this.cellsIndex = this.numCells - 1;
 
     const n = this.numCells * this.numCells;
-    this.staticCells = new Array(n);
-    this.dynamicCells = new Array(n);
-    for (let i = 0; i < n; i++) {
-      this.staticCells[i] = { floors: [], ceilings: [], walls: [] };
-      this.dynamicCells[i] = { floors: [], ceilings: [], walls: [] };
+    const emptyCells = (): Cell[] =>
+      Array.from({ length: n }, () => ({ floors: [], ceilings: [], walls: [] }));
+    const from = opts.staticsFrom;
+    if (from && (from.boundary !== this.boundary || from.numCells !== this.numCells)) {
+      throw new Error("staticsFrom: a partition of another shape");
     }
+    this.staticCells = from ? from.staticCells : emptyCells();
+    this.dynamicCells = emptyCells();
 
     for (const surf of surfaces) this.addSurface(surf);
-    for (const cells of [this.staticCells, this.dynamicCells]) {
+    for (const cells of from ? [this.dynamicCells] : [this.staticCells, this.dynamicCells]) {
       for (const cell of cells) {
         sortByPriority(cell.floors, 1);
         sortByPriority(cell.ceilings, -1);

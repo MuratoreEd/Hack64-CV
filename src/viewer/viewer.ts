@@ -101,6 +101,8 @@ export class Viewer {
     [SurfaceKind.Ceiling]: true,
   };
   private marioMarker: THREE.Sprite | null = null;
+  /** The badge's way to where the last game frame put Mario. */
+  private marioGlide: { from: THREE.Vector3; to: THREE.Vector3; start: number } | null = null;
   // Star / red-coin badges: one sprite per object, one shared material per
   // kind. Unlike Mario's badge they keep a constant size ON SCREEN, so they
   // can be spotted from the far side of the level, and they still draw
@@ -944,7 +946,11 @@ export class Viewer {
     this.needsRender = true;
   }
 
-  setMarioPosition(pos: { x: number; y: number; z: number } | null): void {
+  /** Put Mario's badge at `pos` (null: hide it). `glide`: he moved there over
+   * the last game frame, so get there over the next one instead of jumping:
+   * the game runs at 30 frames a second, the screen faster. */
+  setMarioPosition(pos: { x: number; y: number; z: number } | null, glide = false): void {
+    this.marioGlide = null;
     if (!pos) {
       if (this.marioMarker) {
         this.marioMarker.visible = false;
@@ -983,8 +989,18 @@ export class Viewer {
       this.scene.add(marker);
     }
     const zs = this.zFlip ? -1 : 1;
+    const to = new THREE.Vector3(pos.x, pos.y, pos.z * zs);
+    const at = this.marioMarker.position;
+    if (glide && this.marioMarker.visible) {
+      if (at.equals(to)) return; // standing still: nothing to draw
+      if (at.distanceTo(to) < GLIDE_MAX / this.modelScale) {
+        this.marioGlide = { from: at.clone(), to, start: performance.now() };
+        this.needsRender = true;
+        return;
+      }
+    }
     this.marioMarker.visible = true;
-    this.marioMarker.position.set(pos.x, pos.y, pos.z * zs);
+    at.copy(to);
     this.needsRender = true;
   }
 
@@ -1181,6 +1197,13 @@ export class Viewer {
       this.renderer.setPixelRatio(this.baseRatio);
       this.needsRender = true;
     }
+    if (this.marioGlide && this.marioMarker) {
+      const { from, to, start } = this.marioGlide;
+      const t = Math.min(1, (performance.now() - start) / GAME_FRAME_MS);
+      this.marioMarker.position.lerpVectors(from, to, t);
+      if (t === 1) this.marioGlide = null;
+      this.needsRender = true;
+    }
     if (!this.needsRender) return;
     this.needsRender = false;
     // Keep the sky centered on the eye so it reads as infinitely far away.
@@ -1219,6 +1242,11 @@ export class Viewer {
     hidden.forEach((o, i) => (o.visible = was[i]));
   }
 }
+
+/** One frame of the game (30 a second). */
+const GAME_FRAME_MS = 1000 / 30;
+/** Further than this in one frame (world units) is a warp, not a step. */
+const GLIDE_MAX = 500;
 
 /** How far back a jump leaves the camera, in world units (Mario is 160 tall;
  * the game's own camera sits about this far behind him). */

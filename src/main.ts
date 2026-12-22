@@ -331,7 +331,7 @@ function applyProfile(): void {
   }
   activeProfile = p;
   const thresholdChanged = p.wallThreshold !== a.wallThreshold;
-  const reparsed = thresholdChanged && (romView !== null || client.rawPool !== null);
+  const reparsed = thresholdChanged && (romView !== null || client.hasPool);
   client.setWallThreshold(p.wallThreshold);
   if (thresholdChanged && romView) adoptRomPool();
   else if (!reparsed) {
@@ -340,7 +340,9 @@ function applyProfile(): void {
   }
 }
 
-function rebuildPartition(): void {
+/** `objectsOnly`: the level's surfaces and the engine are what they were, so
+ * only the object surfaces need filing again. */
+function rebuildPartition(objectsOnly = false): void {
   if (liveSurfaces.length === 0) {
     // An empty pool (title screen, between levels) is not "keep the last
     // level": the oracle would go on judging Mario against geometry that is
@@ -349,11 +351,13 @@ function rebuildPartition(): void {
     debug.partition = null;
     return;
   }
-  partition = new SpatialPartition(liveSurfaces, {
+  const statics = objectsOnly ? partition : null;
+  partition = new SpatialPartition(statics ? dynamicSurfaces() : liveSurfaces, {
+    ...(statics && { staticsFrom: statics }),
     select: activeProfile.select,
     ceilSelect: activeProfile.ceilSelect,
     walls: activeProfile.walls,
-    boundary: activeProfile.boundary,
+    boundary: statics?.boundary ?? activeProfile.boundary,
     edgeMargin: 1 / worldScale,
   });
   debug.partition = partition;
@@ -386,6 +390,8 @@ function jumpToMario(): void {
 // RDRAM snapshot. The object list arrives whenever ANY object moves, so the
 // scene and the HUD are only touched when what they show actually changed.
 let lastObjects: ObjectsMessage | null = null;
+/** The live list's content as text (see FrameHandlers.onObjects). */
+let objectsKey = "";
 let starNames: StarNames | null = null;
 let collectiblesKey = "";
 
@@ -742,6 +748,10 @@ function runProbe(): void {
   );
 }
 
+function dynamicSurfaces(): Surface[] {
+  return liveSurfaces.filter((s) => (s.flags & SURFACE_FLAG_DYNAMIC) !== 0);
+}
+
 function staticSurfaces(): Surface[] {
   return liveSurfaces.filter((s) => (s.flags & SURFACE_FLAG_DYNAMIC) === 0);
 }
@@ -792,7 +802,7 @@ interface GroupResult {
 const groupResults = new Map<string, GroupResult>();
 let groupsFor = "";
 /** How long the objects must hold still before their walls are probed: the
- * bridge reports them every 100 ms, so a few reports in a row unchanged. */
+ * bridge reports them every game frame, so a dozen in a row unchanged. */
 const STILL_MS = 400;
 /** The object report last seen (every active object, not just the solid
  * ones), its content, and whether it has held still for STILL_MS (a ROM's
@@ -989,7 +999,7 @@ function trackStillness(report: ObjectsMessage | null): void {
   // The same report again (the pool or a snapshot changed, not the objects).
   if (report === stillFrom) return;
   stillFrom = report;
-  const key = report ? JSON.stringify(report.objects) : "";
+  const key = report ? objectsKey : "";
   if (key === stillKey) return;
   stillKey = key;
   objectsStill = false;
@@ -1132,7 +1142,7 @@ function scheduleSnapshot(delayMs: number): void {
   gfxTimer = setTimeout(() => {
     gfxTimer = null;
     gfxTries++;
-    client.send({ type: "rdram" });
+    client.requestSnapshot();
   }, delayMs);
 }
 
@@ -1220,6 +1230,26 @@ function distrustSession(): void {
   snapshotSeen = false;
   levelSince = Date.now();
 }
+/** Only the object surfaces changed (every frame, wherever something solid
+ * moves): redo what depends on them and nothing else. */
+function adoptObjectSurfaces(surfaces: Surface[]): void {
+  for (const s of dynamicSurfaces()) surfaceByAddr.delete(s.address >>> 0);
+  liveSurfaces = surfaces;
+  for (const s of dynamicSurfaces()) surfaceByAddr.set(s.address >>> 0, s);
+  viewer.setSurfaces(surfaces, staticKey);
+  hud.setCounts(viewer.counts);
+  rebuildPartition(true);
+  debug.surfaces = surfaces;
+  objectsMoved();
+}
+
+/** The solid objects need rebuilding: once per frame, however many of the
+ * things they depend on the frame brought. */
+let objectsDirty = false;
+function objectsMoved(): void {
+  objectsDirty = true;
+}
+
 /** A new surface pool, from the game or from a ROM: show it, rebuild the
  * partition, and probe it if the level geometry changed. */
 function adoptSurfaces(surfaces: Surface[]): void {
@@ -1277,8 +1307,10 @@ const client = new LiveClient(bridgeUrl, {
     }
     wasAttached = attached;
   },
-  onSurfaces: (surfaces) => {
-    if (!romView) adoptSurfaces(surfaces);
+  onSurfaces: (surfaces, staticsSame) => {
+    if (romView) return;
+    if (staticsSame && partition) adoptObjectSurfaces(surfaces);
+    else adoptSurfaces(surfaces);
   },
   onRdram: (bytes) => {
     if (romView) return;
@@ -1360,17 +1392,23 @@ const client = new LiveClient(bridgeUrl, {
     romCache.set(romKey(offset, length), bytes);
     readPlacements();
   },
-  onObjects: (objects) => {
+  onObjects: (objects, key) => {
     if (romView) return;
     lastObjects = objects;
+    objectsKey = key;
     debug.objects = objects;
     syncCollectibles();
+    objectsMoved();
+  },
+  onFrame: () => {
+    if (romView || !objectsDirty) return;
+    objectsDirty = false;
     syncObjectCollision();
   },
-  onState: (state) => {
+  onState: (state, coherent) => {
     if (romView) return;
     lastState = state;
-    hud.setCaptureReady(client.rawPool !== null);
+    hud.setCaptureReady(client.hasPool);
     hud.setMarioAvailable(true);
 
     const nextLevel = `${state.level}:${state.area}`;
@@ -1380,7 +1418,9 @@ const client = new LiveClient(bridgeUrl, {
       levelSince = Date.now();
     }
 
-    const detected = detectWorldScale(liveSurfaces, state, surfaceByAddr);
+    // What the game says about Mario is only held against his position when
+    // both are known to be of the same moment.
+    const detected = coherent ? detectWorldScale(liveSurfaces, state, surfaceByAddr) : null;
     if (detected === worldScale) {
       scaleVerifiedFor = scaleKey();
       scaleCandidate = null;
@@ -1405,7 +1445,7 @@ const client = new LiveClient(bridgeUrl, {
     // Direct observation of the selection rule, when the geometry under Mario
     // happens to expose it. Debounced: one frame's pos/pointer skew must not
     // flip the engine and re-probe the level.
-    if (partition) {
+    if (partition && coherent) {
       const verdict = detectFloorSelect(partition, state, worldScale);
       if (verdict !== null) {
         if (verdict === selectCandidate) selectStreak++;
@@ -1437,16 +1477,14 @@ const client = new LiveClient(bridgeUrl, {
       prevPos.z !== state.pos.z;
     prevPos = { x: state.pos.x, y: state.pos.y, z: state.pos.z };
     // Place the marker in collision space so it aligns with the collision mesh.
-    viewer.setMarioPosition({
-      x: state.pos.x / worldScale,
-      y: state.pos.y / worldScale,
-      z: state.pos.z / worldScale,
-    });
+    viewer.setMarioPosition(toScene(state.pos), true);
     hud.setContext(state.level, state.area, state.pos, worldScale, scaleVerified());
-    const oracle = partition
-      ? evaluateOracle(partition, state, worldScale, { moved, surfaceByAddr })
-      : null;
-    hud.setOracle(oracle);
+    // Between frames there is nothing to judge: keep the last verdict up.
+    const oracle =
+      partition && coherent
+        ? evaluateOracle(partition, state, worldScale, { moved, surfaceByAddr })
+        : null;
+    if (oracle || !partition) hud.setOracle(oracle);
     debug.state = state;
     debug.worldScale = worldScale;
     debug.oracle = oracle;

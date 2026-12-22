@@ -60,13 +60,18 @@ export class ProcessMemory {
   /** Read `len` bytes at absolute process address `addr`. Throws on failure. */
   read(addr: bigint, len: number): Buffer {
     const buf = Buffer.alloc(len);
-    const ok = ReadProcessMemory(this.handle, addr, buf, len, null);
+    this.readInto(addr, buf);
+    return buf;
+  }
+
+  /** Fill `buf` from absolute process address `addr`. Throws on failure. */
+  readInto(addr: bigint, buf: Buffer): void {
+    const ok = ReadProcessMemory(this.handle, addr, buf, buf.length, null);
     if (!ok) {
       throw new Error(
-        `ReadProcessMemory failed at 0x${addr.toString(16)} (${len} bytes)`,
+        `ReadProcessMemory failed at 0x${addr.toString(16)} (${buf.length} bytes)`,
       );
     }
-    return buf;
   }
 
   /** Iterate committed memory regions of the process. */
@@ -98,6 +103,21 @@ export class ProcessMemory {
   close(): void {
     CloseHandle(this.handle);
   }
+}
+
+const winmm = koffi.load("winmm.dll");
+const timeBeginPeriod = winmm.func("uint32 timeBeginPeriod(uint32 uPeriod)");
+const timeEndPeriod = winmm.func("uint32 timeEndPeriod(uint32 uPeriod)");
+let fineTimers = false;
+
+/** Windows wakes timers every ~15.6 ms unless a process asks for better; half
+ * a game frame is too coarse to catch each one. On only while someone is
+ * watching: it costs a little power. */
+export function setFineTimers(on: boolean): void {
+  if (on === fineTimers) return;
+  fineTimers = on;
+  if (on) timeBeginPeriod(1);
+  else timeEndPeriod(1);
 }
 
 /** PID of the first running process whose executable name matches, or null.

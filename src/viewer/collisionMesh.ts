@@ -26,6 +26,30 @@ export interface BuildOptions {
   opacity?: number;
 }
 
+/** Materials live as long as the page. Moving objects are rebuilt every game
+ * frame, and disposing a shader's last material makes the driver compile it
+ * again for the next one: tens of milliseconds, every frame. */
+const faceMaterials = new Map<string, THREE.Material>();
+let edgeMaterial: THREE.Material | null = null;
+
+function faceMaterial(kind: SurfaceKind, opacity: number): THREE.Material {
+  const key = `${kind}|${opacity}`;
+  let mat = faceMaterials.get(key);
+  if (!mat) {
+    mat = new THREE.MeshStandardMaterial({
+      color: KIND_COLOR[kind],
+      transparent: true,
+      opacity,
+      side: THREE.DoubleSide,
+      roughness: 1,
+      metalness: 0,
+      fog: false, // analysis view: never obscured by the game's fog
+    });
+    faceMaterials.set(key, mat);
+  }
+  return mat;
+}
+
 export function buildCollisionMesh(
   surfaces: Surface[],
   opts: BuildOptions = {},
@@ -74,28 +98,17 @@ export function buildCollisionMesh(
     geom.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
     disposables.push(geom);
 
-    const mat = new THREE.MeshStandardMaterial({
-      color: KIND_COLOR[kind],
-      transparent: true,
-      opacity,
-      side: THREE.DoubleSide,
-      roughness: 1,
-      metalness: 0,
-      fog: false, // analysis view: never obscured by the game's fog
-    });
-    disposables.push(mat);
-    kindGroup.add(new THREE.Mesh(geom, mat));
+    kindGroup.add(new THREE.Mesh(geom, faceMaterial(kind, opacity)));
 
     const wire = new THREE.WireframeGeometry(geom);
     disposables.push(wire);
-    const lineMat = new THREE.LineBasicMaterial({
+    edgeMaterial ??= new THREE.LineBasicMaterial({
       color: 0x0b0d12,
       transparent: true,
       opacity: 0.25,
       fog: false,
     });
-    disposables.push(lineMat);
-    kindGroup.add(new THREE.LineSegments(wire, lineMat));
+    kindGroup.add(new THREE.LineSegments(wire, edgeMaterial));
   }
 
   return {

@@ -1,27 +1,17 @@
-// Browser-side WebSocket client for the Project64 bridge. Parses the streamed
-// surface pool with the collision core and forwards state to the viewer.
+// Browser-side WebSocket client for the Project64 bridge. Keeps a copy of the
+// game's memory from the streamed changes, reads each frame out of it
+// (liveFrames.ts) and forwards it to the viewer.
 
-import type {
-  ServerMessage,
-  StateMessage,
-  ClientMessage,
-  ObjectsMessage,
-} from "./protocol";
-import { parseSurfacePool } from "../collision/surface";
-import type { Surface } from "../collision/surface";
+import type { ServerMessage, ClientMessage } from "./protocol";
+import { LiveFrames, type FrameHandlers } from "./liveFrames";
+import { decodeRamFrame } from "./ramFrame";
 
-export interface LiveHandlers {
+export interface LiveHandlers extends FrameHandlers {
   /** `connected`: the socket is open. `active`: the client is connected,
    * connecting or retrying — i.e. the user's next click means "stop". */
   onStatus(text: string, connected: boolean, active: boolean): void;
-  onSurfaces(surfaces: Surface[]): void;
-  onState(state: StateMessage): void;
-  /** Full RDRAM snapshot (canonical big-endian), for the textured view. */
-  onRdram(bytes: Uint8Array): void;
   /** Whether the bridge currently has Project64 (and if not, why). */
   onBridge?(attached: boolean, detail: string): void;
-  /** The active objects in the level (stars, red coins, everything else). */
-  onObjects?(objects: ObjectsMessage): void;
   /** A range of the cartridge ROM that was asked for, or null if the bridge
    * has no ROM image (or the range is outside it). */
   onRom?(offset: number, length: number, bytes: Uint8Array | null): void;
@@ -43,23 +33,30 @@ export class LiveClient {
   // drops is retried for as long as this holds.
   private wantOpen = false;
   private retry: ReturnType<typeof setTimeout> | null = null;
-  // Wall-classification cutoff for parsing (CollisionProfile.wallThreshold).
-  // Detected live, so the last pool is retained: when the verdict changes the
-  // pool must be re-classified rather than waiting for the next stream.
-  private wallThreshold: number | undefined;
-  private lastPool: { buffer: ArrayBuffer; count: number; base: number } | null =
-    null;
+  private frames: LiveFrames;
 
   constructor(
     private url: string,
     private handlers: LiveHandlers,
-  ) {}
+  ) {
+    this.frames = new LiveFrames(handlers);
+  }
 
-  /** The raw pool exactly as the bridge delivered it (canonical big-endian),
-   * for ground-truth capture: the corpus stores bytes, not parsed surfaces, so
-   * a replay can re-classify them under any collision profile. */
+  /** The raw pool exactly as the game holds it (canonical big-endian), for
+   * ground-truth capture: the corpus stores bytes, not parsed surfaces, so a
+   * replay can re-classify them under any collision profile. A copy. */
   get rawPool(): { buffer: ArrayBuffer; count: number; base: number } | null {
-    return this.lastPool;
+    return this.frames.rawPool;
+  }
+
+  get hasPool(): boolean {
+    return this.frames.hasPool;
+  }
+
+  /** Have onRdram called with a copy of the whole memory, at the next frame
+   * the game finishes. */
+  requestSnapshot(): void {
+    this.frames.requestSnapshot();
   }
 
   /** Connected, connecting, or waiting to retry. */
@@ -70,16 +67,7 @@ export class LiveClient {
   /** Re-classify the current pool under a new wall threshold. No-op when the
    * threshold is unchanged or no pool has arrived yet. */
   setWallThreshold(threshold: number): void {
-    if (threshold === this.wallThreshold) return;
-    this.wallThreshold = threshold;
-    const p = this.lastPool;
-    if (!p) return;
-    this.handlers.onSurfaces(
-      parseSurfacePool(p.buffer, p.count, {
-        baseAddress: p.base,
-        wallThreshold: threshold,
-      }),
-    );
+    this.frames.setWallThreshold(threshold);
   }
 
   connect(): void {
@@ -106,6 +94,8 @@ export class LiveClient {
     if (!isRetry) this.handlers.onStatus("connecting…", false, true);
     const ws = new WebSocket(this.url);
     this.ws = ws;
+    ws.binaryType = "arraybuffer";
+    this.frames.reset(); // the bridge starts a new viewer from nothing
     let opened = false;
     ws.onopen = () => {
       if (this.ws !== ws) return;
@@ -134,35 +124,31 @@ export class LiveClient {
     // A failed connection fires error THEN close; close reports it.
     ws.onerror = () => {};
     ws.onmessage = (ev) => {
-      if (this.ws === ws) this.onMessage(ev.data as string);
+      if (this.ws === ws) this.onMessage(ev.data as string | ArrayBuffer);
     };
   }
 
-  private onMessage(data: string): void {
+  private onMessage(data: string | ArrayBuffer): void {
+    if (typeof data !== "string") {
+      const frame = decodeRamFrame(data);
+      if (!frame) return; // not ours
+      try {
+        this.frames.take(frame);
+      } finally {
+        // Whatever became of it, it has been dealt with: without this the
+        // bridge would wait for ever.
+        this.send({ type: "ack", seq: frame.seq });
+      }
+      return;
+    }
     let msg: ServerMessage;
     try {
       msg = JSON.parse(data) as ServerMessage;
     } catch {
       return; // not ours
     }
-    if (msg.type === "surfaces") {
-      const buffer = base64ToArrayBuffer(msg.base64);
-      this.lastPool = { buffer, count: msg.count, base: msg.poolBase };
-      const surfaces = parseSurfacePool(buffer, msg.count, {
-        baseAddress: msg.poolBase,
-        wallThreshold: this.wallThreshold,
-      });
-      this.handlers.onSurfaces(surfaces);
-    } else if (msg.type === "state") {
-      this.handlers.onState(msg);
-    } else if (msg.type === "rdram") {
-      this.handlers.onRdram(new Uint8Array(base64ToArrayBuffer(msg.base64)));
-    } else if (msg.type === "bridge") {
+    if (msg.type === "bridge") {
       this.handlers.onBridge?.(msg.attached, msg.detail);
-    } else if (msg.type === "objects") {
-      // A bridge from before this message existed never sends it; one that
-      // sends something malformed must not take the message loop down.
-      if (Array.isArray(msg.objects)) this.handlers.onObjects?.(msg);
     } else if (msg.type === "rom") {
       const bytes = msg.base64 ? new Uint8Array(base64ToArrayBuffer(msg.base64)) : null;
       this.handlers.onRom?.(
