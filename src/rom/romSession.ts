@@ -18,6 +18,7 @@ import {
 } from "./levelScript";
 import { walkGeoLayout } from "./geo";
 import { buildModelFrom, type LevelModel } from "../gfx/level";
+import { multiply } from "../gfx/frame/matrix";
 import {
   findSpecialPresetTable,
   loadAreaTerrain,
@@ -523,18 +524,18 @@ export function staticPieces(
     placed.push({ model: preset.model, pos: sp.pos, angle: [0, specialYaw(preset, sp), 0] });
   }
   const out: AreaDisplayList[] = [];
-  const div = info.scale.scale || 1;
   const sine = readSineTable(info.ram) ?? computedSineTable();
   for (const p of placed) {
     const m = load.models.get(p.model);
     if (!m) continue;
-    const place = {
-      matrix: rotateZxyAndTranslate([p.pos.x, p.pos.y, p.pos.z], p.angle, sine),
-      div,
-    };
+    const place = Float64Array.from(
+      rotateZxyAndTranslate([p.pos.x, p.pos.y, p.pos.z], p.angle, sine),
+    );
     if (m.dl !== undefined) out.push({ addr: m.dl, layer: m.layer ?? 1, place });
     else if (m.geo !== undefined) {
-      for (const dl of walkGeoLayout(ram, segs, m.geo).displayLists) out.push({ ...dl, place });
+      for (const dl of walkGeoLayout(ram, segs, m.geo).displayLists) {
+        out.push({ ...dl, place: dl.place ? multiply(dl.place, place) : place });
+      }
     }
   }
   return out;

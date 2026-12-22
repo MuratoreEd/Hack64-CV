@@ -14,8 +14,12 @@ import type {
 } from "../probe/invisibleWalls";
 import { ANOMALY_KIND_COLOR, ANOMALY_KINDS } from "./palette";
 import type { LevelFog, LevelModel } from "../gfx/level";
-import type { GfxBatch, WrapMode } from "../gfx/f3d";
 import type { SkyboxImage } from "../gfx/skybox";
+import type { FrameScene } from "../gfx/frame/state";
+import { invertRigid } from "../gfx/frame/matrix";
+import type { Ram } from "../gfx/ram";
+import { GameView, LevelView } from "./gameView";
+import type { Unseen } from "../gfx/frame/frame";
 
 const EMPTY_COUNTS = (): Record<SurfaceKind, number> => ({
   [SurfaceKind.Floor]: 0,
@@ -147,22 +151,29 @@ export class Viewer {
   // the anomaly overlay stays visible in both views. Textured is the default
   // and takes over as soon as a model parses; until then applyViewMode falls
   // back to the collision mesh.
-  private modelGroup: THREE.Group | null = null;
+  private levelView: LevelView | null = null;
   private modelScale = 1;
   private texturedVisible = true;
+
+  // The game's own picture, frame by frame (gameView.ts), in place of the
+  // level model while the game is connected. `following`: seen through the
+  // game's camera instead of the free one.
+  private readonly gameView: GameView;
+  private gameViewWanted = true;
+  private following = false;
+  /** Flying or looking around while following hands the camera back. */
+  onFollowEnded: (() => void) | null = null;
 
   // Sky panorama parsed from the game (an inverted cylinder that follows the
   // camera, drawn first and never writing depth, so it acts as a background).
   private skyboxGroup: THREE.Group | null = null;
   private skyboxVisible = true;
 
-  // The game's fog (color + eye distances in world units, parsed from the
-  // display lists). Only fogged model batches opt in (material.fog) — the
+  // The game's fog. Only the level and the game's picture have it: the
   // collision mesh, overlays, marker, and sky always render unfogged. Off by
   // default; the HUD toggle flips it.
   private fogInfo: LevelFog | null = null;
   private fogEnabled = false;
-  private readonly fog = new THREE.Fog(0x000000, 1, 2);
 
   // Probe anomalies: one mesh per kind (for per-kind color + toggles + a
   // single draw call regardless of box count) grouped together, plus one
@@ -208,7 +219,7 @@ export class Viewer {
 
     this.scene.background = new THREE.Color(0x12141a);
 
-    this.camera = new THREE.PerspectiveCamera(60, w / h, 10, 500000);
+    this.camera = new THREE.PerspectiveCamera(FREE_FOV, w / h, 10, 500000);
     this.camera.position.set(4000, 4000, 4000);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -219,6 +230,9 @@ export class Viewer {
     this.baseRatio = Math.min(window.devicePixelRatio, 2);
     this.renderer.setPixelRatio(this.baseRatio);
     container.appendChild(this.renderer.domElement);
+    this.gameView = new GameView(this.renderer);
+    this.gameView.group.visible = false;
+    this.scene.add(this.gameView.group);
 
     this.camera.rotation.order = "YXZ";
 
@@ -267,6 +281,10 @@ export class Viewer {
       const dx = e.clientX - this.lastPointer.x;
       const dy = e.clientY - this.lastPointer.y;
       this.lastPointer = { x: e.clientX, y: e.clientY };
+      if (this.following) {
+        if (dx === 0 && dy === 0) return;
+        this.endFollowing();
+      }
       this.yaw -= dx * 0.0035;
       this.pitch = THREE.MathUtils.clamp(
         this.pitch - dy * 0.0035,
@@ -387,22 +405,15 @@ export class Viewer {
   // --- Textured level model ---
 
   get hasLevelModel(): boolean {
-    return this.modelGroup !== null;
+    return this.levelView !== null;
   }
 
   /** Swap in a freshly parsed level model (null to clear). */
   setLevelModel(model: LevelModel | null): void {
-    if (this.modelGroup) {
-      this.scene.remove(this.modelGroup);
-      this.modelGroup.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
-          const mat = obj.material as THREE.MeshBasicMaterial;
-          mat.map?.dispose();
-          mat.dispose();
-        }
-      });
-      this.modelGroup = null;
+    if (this.levelView) {
+      this.scene.remove(this.levelView.group);
+      this.levelView.dispose();
+      this.levelView = null;
     }
     if (this.skyboxGroup) {
       this.scene.remove(this.skyboxGroup);
@@ -417,10 +428,8 @@ export class Viewer {
       this.skyboxGroup = null;
     }
     if (model) {
-      const group = new THREE.Group();
-      for (const batch of model.batches) group.add(this.batchMesh(batch));
-      this.modelGroup = group;
-      this.scene.add(group);
+      this.levelView = new LevelView(this.renderer, model.source);
+      this.scene.add(this.levelView.group);
       this.updateModelTransform();
       if (model.skybox) {
         this.skyboxGroup = this.buildSkybox(model.skybox);
@@ -431,6 +440,73 @@ export class Viewer {
     this.fogInfo = model?.fog ?? null;
     this.applyFog();
     this.applyViewMode();
+  }
+
+  // --- The game's own picture ---
+
+  /** Show a game frame (null: there is none to show). `changed`: which memory
+   * it brought, null for all of it. */
+  setGameFrame(
+    frame: FrameScene | null,
+    unseen: Unseen | null,
+    ram: Ram | null,
+    changed: ((addr: number, len: number) => boolean) | null,
+  ): void {
+    const had = this.gameView.frame !== null;
+    if (frame && unseen && ram) this.gameView.set(frame, unseen, ram, changed);
+    else this.gameView.frame = null;
+    if (had !== (this.gameView.frame !== null)) this.applyViewMode();
+    if (this.following) this.followGame();
+    this.needsRender = true;
+  }
+
+  /** Whether frames are wanted at all; interpreting one isn't free. */
+  get wantsGameFrames(): boolean {
+    return this.gameViewWanted && this.texturedVisible;
+  }
+
+  setGameViewWanted(wanted: boolean): void {
+    this.gameViewWanted = wanted;
+    if (!wanted) this.gameView.frame = null; // what's next starts afresh
+    this.applyViewMode();
+  }
+
+  /** Look through the game's camera, or stay where it last was. */
+  setFollowing(on: boolean): void {
+    if (on === this.following) return;
+    this.following = on;
+    if (on) this.followGame();
+    else {
+      // Carry on from here: level, with the viewer's own lens.
+      const e = new THREE.Euler().setFromQuaternion(this.camera.quaternion, "YXZ");
+      this.pitch = THREE.MathUtils.clamp(e.x, -Math.PI / 2 + 0.02, Math.PI / 2 - 0.02);
+      this.yaw = e.y;
+      this.camera.fov = FREE_FOV;
+      this.camera.updateProjectionMatrix();
+      this.applyLook();
+    }
+    this.applyFog();
+    this.applyViewMode();
+  }
+
+  private get showsGame(): boolean {
+    return this.wantsGameFrames && this.gameView.frame !== null;
+  }
+
+  private followGame(): void {
+    const { camera, projection } = this.gameView.frame ?? {};
+    if (!camera || !projection) return;
+    // Row vectors to THREE's columns: the same sixteen numbers in order.
+    const pose = new THREE.Matrix4().fromArray(invertRigid(camera));
+    this.camera.quaternion.setFromRotationMatrix(pose);
+    this.camera.position.setFromMatrixPosition(pose).divideScalar(this.modelScale);
+    const cot = Math.abs(projection[5] / projection[11]);
+    // The game's picture is 4:3: a wider window shows more to the sides, a
+    // narrower one more above and below.
+    const narrow = Math.max(1, 4 / 3 / this.camera.aspect);
+    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(narrow / cot));
+    this.camera.updateProjectionMatrix();
+    this.needsRender = true;
   }
 
   get hasFog(): boolean {
@@ -444,28 +520,9 @@ export class Viewer {
   }
 
   private applyFog(): void {
-    const f = this.fogInfo;
-    const want = f !== null && this.fogEnabled;
-    // Flipping scene.fog needs a program rebuild on the participating
-    // materials; mark them dirty explicitly rather than relying on the
-    // renderer noticing the fog swap on its own.
-    if (want !== (this.scene.fog !== null) && this.modelGroup) {
-      this.modelGroup.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          const mat = obj.material as THREE.MeshBasicMaterial;
-          if (mat.fog) mat.needsUpdate = true;
-        }
-      });
-    }
-    if (want && f) {
-      this.fog.color.setRGB(...f.color, THREE.SRGBColorSpace);
-      // Distances are world units; the scene is collision space.
-      this.fog.near = f.near / this.modelScale;
-      this.fog.far = f.far / this.modelScale;
-      this.scene.fog = this.fog;
-    } else {
-      this.scene.fog = null;
-    }
+    // The game's camera always gets the game's fog.
+    this.gameView.assets.uniforms.uFogDepth.value.w = this.fogEnabled || this.following ? 1 : 0;
+    if (this.levelView) this.levelView.assets.uniforms.uFogDepth.value.w = this.fogEnabled ? 1 : 0;
     this.needsRender = true;
   }
 
@@ -559,74 +616,25 @@ export class Viewer {
   }
 
   private updateModelTransform(): void {
-    if (!this.modelGroup) return;
     const s = 1 / this.modelScale;
-    this.modelGroup.scale.set(s, s, this.zFlip ? -s : s);
+    this.gameView.group.scale.set(s, s, this.zFlip ? -s : s);
+    this.gameView.assets.uniforms.uScale.value = s;
     this.needsRender = true;
+    if (!this.levelView) return;
+    this.levelView.group.scale.copy(this.gameView.group.scale);
+    this.levelView.assets.uniforms.uScale.value = s;
   }
 
   private applyViewMode(): void {
-    const textured = this.texturedVisible && this.modelGroup !== null;
-    if (this.modelGroup) this.modelGroup.visible = textured;
+    const game = this.showsGame;
+    const textured = game || (this.texturedVisible && this.levelView !== null);
+    this.gameView.group.visible = game;
+    if (this.levelView) this.levelView.group.visible = textured && !game;
+    this.gameView.setUnseenVisible(!this.following);
     if (this.staticView) this.staticView.group.visible = !textured;
-    if (this.dynamicView) this.dynamicView.group.visible = this.objectsVisible;
+    // The live view has the objects themselves.
+    if (this.dynamicView) this.dynamicView.group.visible = this.objectsVisible && !game;
     this.needsRender = true;
-  }
-
-  private batchMesh(batch: GfxBatch): THREE.Mesh {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute(
-      "position",
-      new THREE.Float32BufferAttribute(batch.positions, 3),
-    );
-    geo.setAttribute("uv", new THREE.Float32BufferAttribute(batch.uvs, 2));
-    // The RDP multiplies texel × shade in display (sRGB) space. Three decodes
-    // the sRGB texture to linear but takes vertex colors AS linear, so raw
-    // shades rendered shadows far too bright (0.5 came out ≈0.73). Decoding the
-    // shade too makes linear(tex)·linear(shade) encode back to ≈ tex·shade.
-    const colors = new Float32Array(batch.colors.length);
-    for (let i = 0; i < colors.length; i++) {
-      colors[i] = i % 4 === 3 ? batch.colors[i] : srgbToLinear(batch.colors[i]);
-    }
-    geo.setAttribute("color", new THREE.BufferAttribute(colors, 4));
-
-    const wrap = (m: WrapMode): THREE.Wrapping =>
-      m === "repeat"
-        ? THREE.RepeatWrapping
-        : m === "mirror"
-          ? THREE.MirroredRepeatWrapping
-          : THREE.ClampToEdgeWrapping;
-
-    let map: THREE.DataTexture | undefined;
-    if (batch.texture) {
-      map = new THREE.DataTexture(
-        batch.texture.rgba,
-        batch.texture.width,
-        batch.texture.height,
-        THREE.RGBAFormat,
-        THREE.UnsignedByteType,
-      );
-      map.wrapS = wrap(batch.wrapS);
-      map.wrapT = wrap(batch.wrapT);
-      map.magFilter = THREE.LinearFilter;
-      map.minFilter = THREE.LinearMipmapLinearFilter;
-      map.generateMipmaps = true;
-      map.colorSpace = THREE.SRGBColorSpace;
-      map.needsUpdate = true;
-    }
-    const mat = new THREE.MeshBasicMaterial({
-      map,
-      vertexColors: true, // N64 combine approximation: texture × shade
-      side: THREE.DoubleSide,
-      fog: batch.fogged, // only materials the game drew with G_FOG
-    });
-    if (batch.layer >= 5) {
-      mat.transparent = true;
-      mat.depthWrite = false;
-    } else {
-      mat.alphaTest = 0.3; // cutout foliage/fences (RGBA16 has 1-bit alpha)
-    }
-    return new THREE.Mesh(geo, mat);
   }
 
   /** Append the 36 vertices (12 triangles, 108 floats) of an axis-aligned box
@@ -1035,6 +1043,7 @@ export class Viewer {
    * keeping the direction it already faces: the point lands in the middle of
    * the view, `JUMP_DISTANCE` world units ahead. */
   jumpTo(pos: { x: number; y: number; z: number }): void {
+    this.endFollowing();
     const zs = this.zFlip ? -1 : 1;
     const target = new THREE.Vector3(pos.x, pos.y, pos.z * zs);
     this.camera.updateMatrixWorld();
@@ -1111,6 +1120,7 @@ export class Viewer {
     const h = this.container.clientHeight || window.innerHeight;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    if (this.following) this.followGame();
     this.renderer.setSize(w, h);
     this.needsRender = true;
   }
@@ -1151,6 +1161,12 @@ export class Viewer {
     return this.keys.size > (this.keys.has("ShiftLeft") ? 1 : 0);
   }
 
+  private endFollowing(): void {
+    if (!this.following) return;
+    this.setFollowing(false);
+    this.onFollowEnded?.();
+  }
+
   private applyLook(): void {
     this.camera.rotation.set(this.pitch, this.yaw, 0);
     this.needsRender = true;
@@ -1161,6 +1177,7 @@ export class Viewer {
   private updateFly(): void {
     const dt = Math.min(this.clock.getDelta(), 0.1);
     if (!this.flying()) return;
+    this.endFollowing();
     const speed =
       this.flySpeed *
       this.flySpeedScale *
@@ -1208,8 +1225,17 @@ export class Viewer {
     this.needsRender = false;
     // Keep the sky centered on the eye so it reads as infinitely far away.
     if (this.skyboxGroup) this.skyboxGroup.position.copy(this.camera.position);
+    // Up close Mario is there in person; from afar he needs his badge.
+    if (this.marioMarker) {
+      const near = this.camera.position.distanceTo(this.marioMarker.position) * this.modelScale;
+      this.marioMarker.layers.set(this.showsGame && near < BADGE_FROM ? 1 : 0);
+    }
     this.renderXrayDepth();
     this.renderer.render(this.scene, this.camera);
+    if (this.following && this.showsGame) {
+      const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
+      this.gameView.renderOverlay(this.renderer, w, h);
+    }
   }
 
   /** Render the level's depth alone into xrayTarget, for the badges to test
@@ -1226,10 +1252,10 @@ export class Viewer {
     const was = hidden.map((o) => o.visible);
     for (const o of hidden) o.visible = false;
 
-    // CSS-pixel resolution: one sample per badge needs no more.
+    // Half of CSS resolution: one sample per badge needs no more.
     const size = this.renderer.getSize(new THREE.Vector2());
-    const w = Math.max(1, Math.round(size.x));
-    const h = Math.max(1, Math.round(size.y));
+    const w = Math.max(1, Math.round(size.x / 2));
+    const h = Math.max(1, Math.round(size.y / 2));
     if (this.xrayTarget.width !== w || this.xrayTarget.height !== h) {
       this.xrayTarget.setSize(w, h);
     }
@@ -1243,8 +1269,13 @@ export class Viewer {
   }
 }
 
+/** The free camera's vertical field of view. */
+const FREE_FOV = 60;
+
 /** One frame of the game (30 a second). */
 const GAME_FRAME_MS = 1000 / 30;
+/** With the live view on, how far off Mario gets his badge (world units). */
+const BADGE_FROM = 4000;
 /** Further than this in one frame (world units) is a warp, not a step. */
 const GLIDE_MAX = 500;
 
@@ -1451,8 +1482,3 @@ void main() {`,
 const FLY_KEYS = new Set([
   "KeyW", "KeyA", "KeyS", "KeyD", "KeyC", "Space", "ShiftLeft",
 ]);
-
-/** sRGB transfer function, decoding a 0..1 display value to linear. */
-function srgbToLinear(c: number): number {
-  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-}

@@ -22,6 +22,9 @@ every wall reproduces on its own and gets drawn exactly where the game would sto
 - **Invisible-wall probe** — every blocked unit-column is rendered as a glowing box
   right where the game's collision would stop you, split by cause (exposed ceiling vs.
   out-of-bounds crack). Click any wall to inspect the exact surfaces responsible.
+- **Live game view** — while connected, the game's own picture every frame (Mario, objects,
+  water, everything), placed in the world so you can fly around in it beside the invisible
+  walls, or look through the game's camera (G).
 - **Textured level view** — the game's real geometry, parsed straight from its display
   lists and textures in RAM, with faithful vertex lighting.
 - **Skybox** — the loaded sky panorama, reconstructed from RAM.

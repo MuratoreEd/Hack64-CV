@@ -44,6 +44,10 @@ import {
 import { parseSurfacePool, staticFingerprint } from "./collision/surface";
 import type { Surface } from "./collision/surface";
 import { buildLevelModel } from "./gfx/level";
+import { interpretFrame, UnseenFinder } from "./gfx/frame/frame";
+import { FrameVertices } from "./gfx/frame/state";
+import type { Ram } from "./gfx/ram";
+import type { RamMirror } from "./net/ramFrame";
 import { LiveClient } from "./net/liveClient";
 import { BRIDGE_DEFAULT_PORT } from "./net/protocol";
 import type { StateMessage } from "./net/protocol";
@@ -1277,6 +1281,65 @@ function adoptSurfaces(surfaces: Surface[]): void {
   syncObjectCollision(); // object surfaces moved, or what they stand on changed
 }
 
+// --- Live game view ----------------------------------------------------------
+
+/** Reused from frame to frame: a frame is a few MB of vertices. */
+const frameVertices = new FrameVertices();
+const unseen = new UnseenFinder();
+/** What images were decoded from is out of date: take all of them again. */
+let frameImagesStale = true;
+/** Frames in a row that gave no picture. */
+let framesMissed = 0;
+const FRAMES_MISSED_MAX = 15;
+/** Has this connection ever given one? Then a gap is a level loading. */
+let framesEverShown = false;
+const FRAMES_NONE_AT_ALL = 150;
+
+/** Interpret the frame the memory holds and put it on screen. */
+function showGameFrame(mirror: RamMirror, ram: Ram): void {
+  if (!viewer.wantsGameFrames) {
+    frameImagesStale = true;
+    return;
+  }
+  let frame: ReturnType<typeof interpretFrame> = null;
+  // Only a finished list can be followed; the picture waits for the next.
+  if (mirror.coherent) {
+    try {
+      frameVertices.count = 0;
+      frame = interpretFrame(ram, frameVertices);
+      // Menus have frames too, but no level in them.
+      if (frame) framesEverShown = true;
+      if (!frame?.camera) frame = null;
+    } catch (err) {
+      console.warn("frame not drawn:", err);
+    }
+  }
+  if (!frame) {
+    frameImagesStale = true;
+    if (++framesMissed === FRAMES_MISSED_MAX) dropGameFrame();
+    if (framesMissed === FRAMES_NONE_AT_ALL && !framesEverShown) {
+      hud.setGameViewAvailable(
+        false,
+        "No live game view: this hack doesn't keep its frames where SM64 does. Showing the still level.",
+      );
+    }
+    return;
+  }
+  framesMissed = 0;
+  viewer.setGameFrame(frame, unseen.find(ram, frame), ram, frameImagesStale ? null : (a, n) => mirror.changed(a, n));
+  frameImagesStale = false;
+  hud.setGameViewAvailable(true);
+  debug.frame = frame;
+}
+
+/** No game to show: back to the still level. */
+function dropGameFrame(): void {
+  viewer.setGameFrame(null, null, null, null);
+  unseen.reset();
+  hud.setGameViewAvailable(false);
+  frameImagesStale = true;
+}
+
 const client = new LiveClient(bridgeUrl, {
   onStatus: (text, connected, active) => {
     if (romView) return; // browsing a ROM: the socket is closed and stays so
@@ -1290,6 +1353,9 @@ const client = new LiveClient(bridgeUrl, {
       hud.setCaptureReady(false);
       hud.setMarioAvailable(false);
       clearCollectibles();
+      dropGameFrame();
+      framesEverShown = false;
+      framesMissed = 0;
     }
   },
   onBridge: (attached, detail) => {
@@ -1304,6 +1370,9 @@ const client = new LiveClient(bridgeUrl, {
       hud.setOracle(null);
       hud.setMarioAvailable(false);
       clearCollectibles();
+      dropGameFrame();
+      framesEverShown = false;
+      framesMissed = 0;
     }
     wasAttached = attached;
   },
@@ -1400,10 +1469,13 @@ const client = new LiveClient(bridgeUrl, {
     syncCollectibles();
     objectsMoved();
   },
-  onFrame: () => {
-    if (romView || !objectsDirty) return;
-    objectsDirty = false;
-    syncObjectCollision();
+  onFrame: (mirror, ram) => {
+    if (romView) return;
+    if (objectsDirty) {
+      objectsDirty = false;
+      syncObjectCollision();
+    }
+    showGameFrame(mirror, ram);
   },
   onState: (state, coherent) => {
     if (romView) return;

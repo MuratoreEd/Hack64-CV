@@ -7,4 +7,4 @@
 //
 // Bumping: change it here, change both package.json files, add a CHANGELOG.md
 // entry.
-export const APP_VERSION = "1.3.2";
+export const APP_VERSION = "1.4.0";

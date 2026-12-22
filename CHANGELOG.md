@@ -4,9 +4,27 @@ Versions follow [semver](https://semver.org/). The version lives in
 `src/version.ts`; `src/version.test.ts` fails if this file, `package.json` or
 `bridge/package.json` disagree with it.
 
-## Unreleased
+## 1.4.0 — 2026-12-22
+
+### Added
+
+- **Live game view.** Connected to the game, the level view is now the game's
+  own picture, every frame: Mario, objects, water, shadows and particles, read
+  from the display list the game has just finished and put back into the
+  world, so you can fly around in it next to the invisible walls. Turn it off
+  with "Live game view" to get the still level.
+- **Follow the game's camera** (G): look through the game's own camera, with
+  its HUD and dialogs on top and the invisible walls drawn in. Flying or
+  dragging takes the camera back.
+- What the game leaves out is drawn too when flying: the rooms Mario isn't in,
+  and, faded, the objects that are off its screen or too far from him, in the
+  pose they are in now.
 
 ### Changed
+
+- The still level (live or from a ROM) uses the same renderer: the game's own
+  colour, transparency, culling and fog settings instead of an approximation.
+  Walls are see-through from behind where the game draws only one side.
 
 - **Live mode follows the game frame by frame**: 30 updates a second instead
   of 10. The bridge waits for the game to finish a frame, reads the whole
@@ -17,6 +35,10 @@ Versions follow [semver](https://semver.org/). The version lives in
 
 ### Fixed
 
+- ROM view: in 4x hacks, static scenery was drawn at a quarter of its size and
+  distance from the middle of the level.
+- Level pieces the game moves, turns, scales or switches off by a node of
+  their own are drawn that way, and a room listed twice is drawn once.
 - Moving objects made the graphics driver recompile three shaders on every
   redraw, around 30 ms each time and much worse spikes.
 - In the game's menus the last level's surface memory holds other data; it was

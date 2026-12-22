@@ -179,6 +179,9 @@ export interface Hud {
   setLevelTextures(model: LevelModel | null): void;
   /** Show/hide the textured-view toggle (once a level model is parsed). */
   setTexturedAvailable(available: boolean): void;
+  /** Show/hide the live game view's toggles (while its frames arrive), or
+   * say why it can't be had. */
+  setGameViewAvailable(available: boolean, why?: string): void;
   /** Show/hide the skybox toggle (once a sky panorama is parsed). */
   setSkyboxAvailable(available: boolean): void;
   /** Show/hide the fog toggle (once the level's fog is parsed). */
@@ -412,7 +415,7 @@ export function createHud(
   }
 
   // Object collision: every solid object's collision, drawn (in the textured
-  // view too, which draws no objects) and included in the probe. Hidden until
+  // view too, but not over the live game view's own models) and included in the probe. Hidden until
   // a stage has solid objects.
   const objectsLabel = document.createElement("label");
   const objectsCheckbox = document.createElement("input");
@@ -451,6 +454,55 @@ export function createHud(
   texturedLabel.append(texturedCheckbox, texturedName);
   texturedLabel.style.display = "none";
   hud.appendChild(texturedLabel);
+
+  // Live game view: the game's own picture, every frame, in place of the
+  // still level. Hidden while there is no game to show.
+  const gameLabel = document.createElement("label");
+  const gameCheckbox = document.createElement("input");
+  gameCheckbox.type = "checkbox";
+  gameCheckbox.checked = true;
+  const gameName = document.createElement("span");
+  gameName.textContent = "Live game view";
+  gameLabel.title = "Mario, objects, water and everything else exactly as the game draws them, every frame";
+  gameLabel.append(gameCheckbox, gameName);
+  gameLabel.style.display = "none";
+  hud.appendChild(gameLabel);
+  const followLabel = document.createElement("label");
+  followLabel.className = "sub";
+  const followCheckbox = document.createElement("input");
+  followCheckbox.type = "checkbox";
+  const followName = document.createElement("span");
+  followName.textContent = "follow the game's camera (G)";
+  followLabel.title = "Look through the game's own camera. Flying or dragging takes the camera back.";
+  followLabel.append(followCheckbox, followName);
+  followLabel.style.display = "none";
+  hud.appendChild(followLabel);
+  const gameNote = document.createElement("div");
+  gameNote.className = "hint";
+  gameNote.style.display = "none";
+  hud.appendChild(gameNote);
+  let gameAvailable = false;
+  const syncGame = (): void => {
+    gameLabel.style.display = gameAvailable ? "" : "none";
+    followLabel.style.display = gameAvailable && gameCheckbox.checked ? "" : "none";
+  };
+  const follow = (on: boolean): void => {
+    followCheckbox.checked = on;
+    viewer.setFollowing(on);
+  };
+  gameCheckbox.addEventListener("change", () => {
+    if (!gameCheckbox.checked) follow(false);
+    viewer.setGameViewWanted(gameCheckbox.checked);
+    syncGame();
+  });
+  followCheckbox.addEventListener("change", () => follow(followCheckbox.checked));
+  viewer.onFollowEnded = () => (followCheckbox.checked = false);
+  window.addEventListener("keydown", (e) => {
+    if (e.code !== "KeyG" || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === "TEXTAREA" || (t instanceof HTMLInputElement && t.type === "text"))) return;
+    if (gameAvailable && gameCheckbox.checked) follow(!followCheckbox.checked);
+  });
 
   // Skybox toggle: the game's sky panorama as the scene background. Hidden
   // until one is parsed from RDRAM.
@@ -1069,6 +1121,14 @@ export function createHud(
     },
     setTexturedAvailable(available) {
       texturedLabel.style.display = available ? "" : "none";
+    },
+    setGameViewAvailable(available, why = "") {
+      gameNote.textContent = why;
+      gameNote.style.display = why ? "" : "none";
+      if (available === gameAvailable) return;
+      gameAvailable = available;
+      if (!available) follow(false);
+      syncGame();
     },
     setSkyboxAvailable(available) {
       skyboxLabel.style.display = available ? "" : "none";

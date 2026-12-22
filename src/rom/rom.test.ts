@@ -310,7 +310,7 @@ describe("staticPieces", () => {
       models: new Map([[5, { dl: 0x80000100, layer: 1 }]]),
     } as unknown as RomAreaLoad;
     const near = staticPieces(info, load, 1, new Ram(new Uint8Array(16)), []).map((d) =>
-      d.place!.matrix.map((v) => Math.round(v * 1e4) / 1e4 + 0),
+      [...d.place!].map((v) => Math.round(v * 1e4) / 1e4 + 0),
     );
     expect(near).toEqual([
       [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 10, 20, 30, 1], // pitched

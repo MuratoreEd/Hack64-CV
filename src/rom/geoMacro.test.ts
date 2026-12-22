@@ -101,7 +101,7 @@ describe("geo layout walk", () => {
 });
 
 describe("placed models", () => {
-  it("turns, moves and scales a placed list", () => {
+  it("turns and moves a placed list", () => {
     // One untextured triangle at RAM 0x100 (vertices at 0x200).
     const ram = new Uint8Array(0x400);
     ram.set(be([0x04200030, 0x80000200, 0xbf000000, 0x00000a14, 0xb8000000, 0]), 0x100);
@@ -117,14 +117,14 @@ describe("placed models", () => {
     const segs = new Array<number>(32).fill(0);
     const model = buildModelFrom(new Ram(ram), segs, {
       displayLists: [
-        { addr: 0x80000100, layer: 1, place: { matrix: rotateZxyAndTranslate([100, 0, 0], [0, 0x4000, 0], computedSineTable()), div: 2 } },
+        { addr: 0x80000100, layer: 1, place: Float64Array.from(rotateZxyAndTranslate([100, 0, 0], [0, 0x4000, 0], computedSineTable())) },
       ],
       background: null,
       perspective: null,
     })!;
     const p = model.batches[0].positions.map((v) => Math.round(v * 1000) / 1000);
-    // +X turns to -Z about +Y; then +100 on x, all halved.
-    expect(p.slice(0, 3)).toEqual([50, 0, -5]);
-    expect(p.slice(6, 9)).toEqual([55, 0, 0]);
+    // +X turns to -Z about +Y; then +100 on x, in world units.
+    expect(p.slice(0, 3)).toEqual([100, 0, -10]);
+    expect(p.slice(6, 9)).toEqual([110, 0, 0]);
   });
 });

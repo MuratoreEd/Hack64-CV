@@ -46,6 +46,16 @@ export interface LevelModel {
   skybox: SkyboxImage | null;
   /** The area's fog, when any material draws with G_FOG. */
   fog: LevelFog | null;
+  /** The same level for the live view's renderer: the memory its lists are
+   * in, where each goes, and the lens the game sees them through. */
+  source: LevelSource;
+}
+
+export interface LevelSource {
+  ram: Ram;
+  segs: readonly number[];
+  pieces: readonly AreaDisplayList[];
+  perspective: PerspectiveNode | null;
 }
 
 /** Parse the visual level geometry out of an RDRAM snapshot. Returns null when
@@ -86,14 +96,14 @@ export function buildModelFrom(ram: Ram, segs: number[], graph: AreaGraph): Leve
     // A placed model: drawn on its own, moved into place, then merged.
     const own = new Map<string, GfxBatch>();
     interpretDisplayList(ram, segs, dl.addr, dl.layer, own, textureCache, fogState);
-    const { matrix: m, div } = dl.place;
+    const m = dl.place;
     for (const [key, b] of own) {
       const p = b.positions;
       for (let i = 0; i < p.length; i += 3) {
         const x = p[i];
         const y = p[i + 1];
         const z = p[i + 2];
-        for (let k = 0; k < 3; k++) p[i + k] = (x * m[k] + y * m[4 + k] + z * m[8 + k] + m[12 + k]) / div;
+        for (let k = 0; k < 3; k++) p[i + k] = x * m[k] + y * m[4 + k] + z * m[8 + k] + m[12 + k];
       }
       const into = batches.get(key);
       if (!into) batches.set(key, b);
@@ -116,6 +126,7 @@ export function buildModelFrom(ram: Ram, segs: number[], graph: AreaGraph): Leve
     triangles,
     skybox: parseSkybox(ram, segs, graph.background),
     fog: buildFog(fogState, graph.perspective),
+    source: { ram, segs, pieces: dls, perspective: graph.perspective },
   };
 }
 
