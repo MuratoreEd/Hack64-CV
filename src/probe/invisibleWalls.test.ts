@@ -541,6 +541,78 @@ describe("findInvisibleWalls: out of bounds (floor cracks)", () => {
   });
 });
 
+describe("findInvisibleWalls: a crack behind a fence", () => {
+  // Castle Grounds (level 16), beside the moat: the path ends at x = 0, the
+  // next floor starts at x = 4, and a fence stands on the path's rim. On the
+  // ground the fence's far face pushes Mario right across the crack.
+  const slabs = (): Surface[] => [
+    makeSurface([-200, 0, -200], [-200, 0, 200], [0, 0, 200], { address: 0x800 })!,
+    makeSurface([-200, 0, -200], [0, 0, 200], [0, 0, -200], { address: 0x830 })!,
+    makeSurface([4, 0, -200], [4, 0, 200], [200, 0, 200], { address: 0x900 })!,
+    makeSurface([4, 0, -200], [200, 0, 200], [200, 0, -200], { address: 0x930 })!,
+  ];
+  const fence = (top: number): Surface[] => [
+    makeSurface([-8, 0, -200], [-8, top, 200], [-8, 0, 200], { address: 0x300 })!,
+    makeSurface([-8, 0, -200], [-8, top, -200], [-8, top, 200], { address: 0x330 })!,
+  ];
+
+  it("flags the crack from where Mario clears the fence", () => {
+    const cracks = probe([...slabs(), ...fence(80)]).segments.filter(
+      (s) => s.kind === "out-of-bounds",
+    );
+    const cols = cracks.flatMap((s) => s.columns).filter((c) => Math.abs(c.z) < 190);
+    expect(cols.length).toBeGreaterThan(300);
+    for (const c of cols) {
+      expect(c.x).toBeGreaterThanOrEqual(0);
+      expect(c.x).toBeLessThanOrEqual(4);
+      // His lower push sits 30 up and the game counts a wall 5 taller than it
+      // is: the fence's 80 stops mattering above 55.
+      expect(c.yLow).toBeGreaterThanOrEqual(55);
+      expect(c.yLow).toBeLessThan(57);
+      expect(c.yHigh).toBeGreaterThan(80);
+    }
+  });
+
+  it("stays silent where the crack is really a void", () => {
+    const path = slabs().slice(0, 2);
+    expect(
+      probe([...path, ...fence(80)]).segments.filter((s) => s.kind === "out-of-bounds"),
+    ).toEqual([]);
+  });
+});
+
+describe("findInvisibleWalls: a floor hidden by a lower one", () => {
+  // A deck at 300 with its underside at 290, and a ramp whose first vertex is
+  // the highest of all: find_floor meets the ramp first, so over x < 1 the
+  // deck isn't there for Mario and its underside blocks him.
+  const scene = (): Surface[] => [
+    makeSurface([-200, 300, -200], [-200, 300, 200], [200, 300, 200], { address: 0x100 })!,
+    makeSurface([-200, 300, -200], [200, 300, 200], [200, 300, -200], { address: 0x130 })!,
+    makeSurface([-200, 290, -200], [200, 290, 200], [-200, 290, 200], { address: 0x200 })!,
+    makeSurface([-200, 290, -200], [200, 290, -200], [200, 290, 200], { address: 0x230 })!,
+    makeSurface([-30, 500, -200], [1, -15, 200], [1, -15, -200], { address: 0xf00 })!,
+    makeSurface([-30, 500, -200], [-30, 500, 200], [1, -15, 200], { address: 0xf30 })!,
+  ];
+  const atRamp = (opts = {}) =>
+    probe(scene(), opts).segments
+      .filter((s) => s.kind === "exposed-ceiling")
+      .flatMap((s) => s.columns.map((c) => ({ ...c, by: s.blockerAddr, base: s.yBase })))
+      .filter((c) => Math.abs(c.x) <= 3 && Math.abs(c.z) < 190);
+
+  it("flags the edge where the higher floor stops counting", () => {
+    const cols = atRamp();
+    expect(cols.length).toBeGreaterThan(300);
+    for (const c of cols) {
+      expect([0x200, 0x230]).toContain(c.by);
+      expect(c.base).toBeCloseTo(300, 3); // met from on top of the deck
+    }
+  });
+
+  it("stays silent when the engine picks the highest floor", () => {
+    expect(atRamp({ select: "extreme" })).toEqual([]);
+  });
+});
+
 describe("mergeSegments", () => {
   it("collapses two identical segments and sums their samples", () => {
     const a = seg({ z0: -200, z1: 200, samples: 3, sourceIndex: 1 });

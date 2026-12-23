@@ -24,6 +24,7 @@ import { discoverRom, type RomImage } from "./rom.js";
 import { discoverRdram, type Rdram } from "./rdram.js";
 import { FrameWatch } from "./frameWatch.js";
 import { GameWalls, MAX_QUADS, checkWallsMessage } from "./gameWalls.js";
+import { Teleporter, checkTeleportMessage } from "./teleport.js";
 import type { BridgeMessage, ClientMessage, ServerMessage, WallsMessage, WallsStatus } from "../../src/net/protocol.js";
 
 /** How often to look for a finished frame while someone is watching. */
@@ -70,6 +71,7 @@ export function startBridgeSession(wss: WebSocketServer): () => void {
     rd: Rdram;
     watch: FrameWatch;
     walls: GameWalls;
+    teleport: Teleporter;
     rom?: RomImage | null;
   } | null = null;
   let nextAttachTry = 0;
@@ -155,7 +157,8 @@ export function startBridgeSession(wss: WebSocketServer): () => void {
         const watch = new FrameWatch(rd);
         const walls = new GameWalls(rd, watch.log, () => rd.openWriter());
         walls.set(wallsWanted);
-        attached = { proc, rd, watch, walls };
+        const teleport = new Teleporter(rd, () => rd.openWriter());
+        attached = { proc, rd, watch, walls, teleport };
       } catch (err) {
         proc.close();
         throw err;
@@ -184,6 +187,7 @@ export function startBridgeSession(wss: WebSocketServer): () => void {
   function detach(reason: string): void {
     if (!attached) return;
     console.log(`Lost Project64 (${reason}) - waiting for it to come back.`);
+    attached.teleport.close();
     attached.walls.close();
     try {
       attached.proc.close();
@@ -232,6 +236,13 @@ export function startBridgeSession(wss: WebSocketServer): () => void {
               detail: `the list of walls is malformed, or has over ${MAX_QUADS.toLocaleString("en-US")} pieces`,
             });
           }
+          return;
+        }
+        if (msg.type === "teleport") {
+          const m = checkTeleportMessage(msg);
+          if (!m) return;
+          if (attached) attached.teleport.start(m, (r) => send(ws, r), Date.now());
+          else send(ws, { type: "teleport", id: m.id, ok: false, detail: "Project64 isn't there.", from: null });
           return;
         }
         if (!attached) return; // the viewer gets data once Project64 is back
@@ -300,6 +311,13 @@ export function startBridgeSession(wss: WebSocketServer): () => void {
         // A failed READ means the emulator (or its RDRAM mapping) is gone.
         detach((err as Error).message);
         wait = IDLE_MS;
+      }
+    }
+    if (attached?.teleport.busy) {
+      try {
+        attached.teleport.tick(Date.now());
+      } catch (err) {
+        detach((err as Error).message);
       }
     }
     if (attached && Date.now() - wallsLooked >= WALLS_MS) {

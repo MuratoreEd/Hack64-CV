@@ -103,18 +103,18 @@ function sheets(s: InvisibleWallSegment, scale: number): Quad[] {
   return out;
 }
 
-/** The strip on the wall: triangles, two to a piece. */
-function strip(tris: readonly number[], scale: number): Quad[] {
+/** The strip on the wall, lifted clear of it: triangles, two to a piece. */
+function strip(tris: readonly number[], lift: readonly number[], scale: number): Quad[] {
   const out: Quad[] = [];
   for (let i = 0; i + 9 <= tris.length; i += 9) {
-    const t = tris.slice(i, i + 9).map((v) => v * scale);
+    const t = tris.slice(i, i + 9).map((v, k) => (v + lift[k % 3]) * scale);
     out.push([...t, ...t.slice(6, 9)]);
   }
   return out;
 }
 
 export function segmentQuads(s: InvisibleWallSegment, scale: number): Quad[] {
-  return s.kind === "leaky-wall" && s.leakStrip?.length ? strip(s.leakStrip, scale) : sheets(s, scale);
+  return s.kind === "leaky-wall" && s.leakStrip?.length ? strip(s.leakStrip, s.leakLift ?? [0, 0, 0], scale) : sheets(s, scale);
 }
 
 /** What the bridge is to draw, by colour. Whole world units, as the game

@@ -324,6 +324,34 @@ describe("a whole frame", () => {
     expect(objects).toBeNull();
   });
 
+  it("gives each object the look its own state picks, not the last one drawn", () => {
+    // ! boxes: one model for all, a switch in it for the colour.
+    const SWITCH = 0x80160000;
+    const CASES = [0, 1, 2, 3].map((i) => SWITCH + 0x100 + i * 0x40);
+    const lists = CASES.map((_, i) => 0x80161000 + i * 0x100);
+    const looks = (states: number[], func: number, selected: number): number[] => {
+      const m = game(false);
+      const one = m.bytes.slice(OBJ & 0x7fffff, (OBJ & 0x7fffff) + 0x260);
+      m.org(SWITCH).h(0x10c, 1).w(SWITCH, SWITCH, 0, CASES[0], func, 0).h(4, selected);
+      CASES.forEach((c, i) => {
+        m.org(c).h(0x1b, 0x101).w(CASES[(i + 3) % 4], CASES[(i + 1) % 4], SWITCH, 0, lists[i]);
+        m.org(lists[i]).w(...UNLIT, ...TRI, ...END);
+      });
+      states.forEach((state, i) => {
+        const o = OBJ + i * 0x260;
+        m.bytes.set(one, o & 0x7fffff);
+        m.org(o + 2).h(1); // no animation
+        m.org(o + 0x14).w(SWITCH);
+        m.org(o + 0x20).f(100 + 500 * i, 0, 0);
+        m.org(o + 0xf0).w(state);
+      });
+      return new UnseenFinder().find(m.ram, interpretFrame(m.ram)!).objects!.draws.map((d) => lists.indexOf(d.source));
+    };
+    expect(looks([3, 2, 0, 1], 0x8029db48, 0)).toEqual([3, 2, 0, 1]);
+    expect(looks([9], 0x8029db48, 2)).toEqual([0]); // past the last case: the first
+    expect(looks([3], 0x80290000, 2)).toEqual([2]); // some other switch: as it stands
+  });
+
   it("leaves out what the game hides on purpose, not what it dropped", () => {
     const m = game(false);
     m.org(OBJ + 2).h(0x20); // not rendered

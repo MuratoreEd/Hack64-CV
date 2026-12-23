@@ -1,5 +1,6 @@
-// Draw the invisible walls INSIDE the game. The one part of this tool that
-// writes to the emulator's memory, and only while the switch is on.
+// Draw the invisible walls INSIDE the game. With teleport.ts, the only part of
+// this tool that writes to the emulator's memory, and only while the switch is
+// on.
 //
 // How: display lists, their vertices and one graph node go into a block of
 // expansion memory nothing uses. One 32-bit write links the node into the

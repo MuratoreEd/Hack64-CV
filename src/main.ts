@@ -3,6 +3,8 @@
 import "./style.css";
 import { Viewer } from "./viewer/viewer";
 import { createHud } from "./viewer/hud";
+import { createMarioDrop } from "./viewer/marioDrop";
+import { NO_FLOOR, judgeLanding, spotInSight } from "./collision/landing";
 import { takeReconnect } from "./viewer/updatePanel";
 import { demoScene } from "./collision/synthetic";
 import { SpatialPartition } from "./collision/partition";
@@ -142,6 +144,57 @@ const hud = createHud(app, viewer, {
   },
 });
 hud.setCounts(viewer.counts);
+
+// --- Putting Mario somewhere ---------------------------------------------------
+// The Mario in the corner is dragged into the level; where he'd land is worked
+// out here, moving him is the bridge's job (bridge/src/teleport.ts).
+const LANDING_COLOR = { safe: 0x4ade80, risky: 0xfbbf24, impossible: 0xf87171 };
+let teleportId = 0;
+/** The level the going-back is for. */
+let dropLevel = "";
+let puttingBack = false;
+/** The level with every object's collision, not just that near Mario: his
+ * landing may be anywhere. */
+let landingLevel: { partition: SpatialPartition; objects: Surface[]; all: SpatialPartition } | null = null;
+
+const marioDrop = createMarioDrop(app, {
+  aim: (x, y) => {
+    if (!partition) return null;
+    const objects = objectSurfaces.length > 0 ? objectSurfaces : dynamicSurfaces();
+    if (landingLevel?.partition !== partition || (objectSurfaces.length > 0 && landingLevel.objects !== objects)) {
+      const { boundary, select, ceilSelect, walls } = { ...activeProfile, boundary: partition.boundary };
+      const all = new SpatialPartition(objects, {
+        staticsFrom: partition, boundary, select, ceilSelect, walls, edgeMargin: 1 / worldScale,
+      });
+      landingLevel = { partition, objects, all };
+    }
+    const { origin, dir } = viewer.sightAt(x, y);
+    const spot = spotInSight(
+      [...staticSurfaces(), ...landingLevel.objects], worldScale, origin, dir, (k) => viewer.showsKind(k),
+    );
+    return spot ? judgeLanding(landingLevel.all, worldScale, spot, lastState?.slide) : NO_FLOOR;
+  },
+  mark: (l) => viewer.setLandingSpot(l?.pos ? toScene(l.pos) : null, l ? LANDING_COLOR[l.verdict] : undefined),
+  drop: (pos) => {
+    if (!lastState) return;
+    puttingBack = pos === putBackTo;
+    const { level, area } = lastState;
+    client.send({ type: "teleport", id: ++teleportId, level, area, pos });
+  },
+});
+/** Where "Put him back" goes. */
+let putBackTo: Vec3 | null = null;
+
+/** The Mario in the corner is there while there's a game to put him in. */
+function offerMario(): void {
+  const on = !romView && gameThere && partition !== null && lastState !== null;
+  if (!on || dropLevel !== levelKey) {
+    dropLevel = levelKey;
+    putBackTo = null;
+    marioDrop.reset();
+  }
+  marioDrop.setAvailable(on);
+}
 
 // M = jump to Mario, unless the key is going into a text field.
 window.addEventListener("keydown", (e) => {
@@ -1389,6 +1442,7 @@ const client = new LiveClient(bridgeUrl, {
       gameThere = false;
       wallsSent = false;
       hud.setWallsInGame(null);
+      offerMario();
     }
     if (!connected) {
       // Nothing is being measured any more: don't leave a verdict on screen
@@ -1420,6 +1474,7 @@ const client = new LiveClient(bridgeUrl, {
     }
     wasAttached = gameThere = attached;
     if (!attached) wallsSent = false;
+    if (!attached) offerMario();
     hud.setWallsInGame(attached ? { type: "walls", state: "waiting", detail: "", shown: 0, total: 0 } : null);
     if (attached) syncWallsInGame();
   },
@@ -1427,6 +1482,12 @@ const client = new LiveClient(bridgeUrl, {
     if (romView || !gameThere) return;
     if (status.state === "off") wallsInGame = wallsSent = false; // another window has them now
     hud.setWallsInGame(status);
+  },
+  onTeleport: (r) => {
+    if (r.id !== teleportId) return; // overtaken
+    if (!r.ok) return marioDrop.failed(r.detail);
+    putBackTo = puttingBack ? null : r.from;
+    marioDrop.done(putBackTo);
   },
   onSurfaces: (surfaces, staticsSame) => {
     if (romView) return;
@@ -1534,6 +1595,7 @@ const client = new LiveClient(bridgeUrl, {
     lastState = state;
     hud.setCaptureReady(client.hasPool);
     hud.setMarioAvailable(true);
+    offerMario();
 
     const nextLevel = `${state.level}:${state.area}`;
     const levelChanged = nextLevel !== levelKey;

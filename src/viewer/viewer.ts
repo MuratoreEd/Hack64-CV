@@ -2,6 +2,7 @@
 // the live-swappable collision mesh + Mario marker.
 
 import * as THREE from "three";
+import type { Vec3 } from "../net/protocol";
 import type { Surface, LevelBounds } from "../collision/surface";
 import { SurfaceKind, deriveLevelBounds } from "../collision/surface";
 import { SURFACE_FLAG_DYNAMIC } from "../collision/constants";
@@ -105,6 +106,7 @@ export class Viewer {
     [SurfaceKind.Ceiling]: true,
   };
   private marioMarker: THREE.Sprite | null = null;
+  private landingSpot: THREE.Group | null = null;
   /** The badge's way to where the last game frame put Mario. */
   private marioGlide: { from: THREE.Vector3; to: THREE.Vector3; start: number } | null = null;
   // Star / red-coin badges: one sprite per object, one shared material per
@@ -224,6 +226,7 @@ export class Viewer {
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
+      stencil: true, // overlapping leaky strips: see stripMaterial
       powerPreference: "high-performance",
     });
     this.renderer.setSize(w, h);
@@ -817,6 +820,8 @@ export class Viewer {
       // and the triangle each item starts at, so a raycast face maps
       // straight back to it — a segment contributes many boxes.
       const chunks: number[][] = [];
+      const strips = this.leakyFlat && kind === "leaky-wall";
+      const lifts: number[] = [];
       const boxSegs: InvisibleWallSegment[] = [];
       const boxes: (AnomalyBox | null)[] = [];
       const starts: number[] = [];
@@ -829,6 +834,10 @@ export class Viewer {
           boxSegs.push(s);
         }
         total += q.length;
+        if (strips) {
+          const [x, y, z] = (s.leakStrip?.length && s.leakLift) || [0, 0, 0];
+          for (let i = 0; i < q.length; i += 3) lifts.push(x, y, this.zFlip ? -z : z);
+        }
       }
       const positions = new Float32Array(total);
       let p = 0;
@@ -843,8 +852,11 @@ export class Viewer {
         depthWrite: false,
         fog: false, // overlays must stay legible with game fog on
       });
-      // Strips lie on the wall: pull them toward the camera so they win
-      // against the collision mesh drawn in the same plane.
+      if (strips) {
+        geo.setAttribute("lift", new THREE.BufferAttribute(new Float32Array(lifts), 3));
+        stripMaterial(mat);
+      }
+      // A box can stand right against a surface: let it win there.
       mat.polygonOffset = true;
       mat.polygonOffsetFactor = -2;
       mat.polygonOffsetUnits = -4;
@@ -1026,6 +1038,54 @@ export class Viewer {
     }
     this.marioMarker.visible = true;
     at.copy(to);
+    this.needsRender = true;
+  }
+
+  /** The line of sight through a point of the window, in collision space. */
+  sightAt(clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.camera.updateMatrixWorld();
+    this.raycaster.setFromCamera(
+      new THREE.Vector2(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1,
+      ),
+      this.camera,
+    );
+    const zs = this.zFlip ? -1 : 1;
+    const { origin: o, direction: d } = this.raycaster.ray;
+    return { origin: { x: o.x, y: o.y, z: o.z * zs }, dir: { x: d.x, y: d.y, z: d.z * zs } };
+  }
+
+  /** Whether a kind of surface can be seen: with the collision view on, the
+   * hidden ones can't. */
+  showsKind(kind: SurfaceKind): boolean {
+    return this.staticView?.group.visible === false || this.kindVisible[kind];
+  }
+
+  /** Mark where Mario would land (collision space; null: nowhere). */
+  setLandingSpot(pos: Vec3 | null, color = 0xffffff): void {
+    if (!pos && !this.landingSpot?.visible) return;
+    if (!this.landingSpot) {
+      // A ring on the floor and a post above it, over everything: the floor
+      // may be hidden behind the level's scenery.
+      const material = new THREE.MeshBasicMaterial({
+        transparent: true, opacity: 0.85, depthTest: false, side: THREE.DoubleSide, fog: false,
+      });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.72, 1, 40).rotateX(-Math.PI / 2), material);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 3.2, 8).translate(0, 1.6, 0), material);
+      this.landingSpot = new THREE.Group().add(ring, post);
+      for (const m of [ring, post]) m.renderOrder = 5;
+      this.scene.add(this.landingSpot);
+    }
+    const spot = this.landingSpot;
+    spot.visible = pos !== null;
+    if (pos) {
+      spot.position.set(pos.x, pos.y, pos.z * (this.zFlip ? -1 : 1));
+      // Mario's own width (50 around), but never too small to see.
+      spot.scale.setScalar(Math.max(50 / this.modelScale, this.camera.position.distanceTo(spot.position) * 0.02));
+      ((spot.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial).color.setHex(color);
+    }
     this.needsRender = true;
   }
 
@@ -1266,6 +1326,7 @@ export class Viewer {
     }
     const hidden = [...badges, this.anomalyGroup, this.helpers];
     if (this.skyboxGroup) hidden.push(this.skyboxGroup);
+    if (this.landingSpot) hidden.push(this.landingSpot);
     const was = hidden.map((o) => o.visible);
     for (const o of hidden) o.visible = false;
 
@@ -1494,6 +1555,42 @@ void main() {`,
   // One program for every badge, whatever its kind.
   m.customProgramCacheKey = () => "xray-sprite";
   return m;
+}
+
+/** Paint leaky strips flush on their walls. They lie in the wall's own plane,
+ * where two surfaces flicker, so each is compared with the level as if it
+ * stood `lift` (an attribute: which way, how far) off the wall, while it's
+ * drawn right on it. Moving it for real made it float beside the wall.
+ *
+ * With h the eye's distance from the wall's plane, the line of sight through
+ * a point of it meets the lifted plane at (h - lift) / h of the way. A clip z
+ * of a·z + b then becomes a·z + b·h / (h - lift): the same amount more all
+ * over the plane, so it is exact at any angle and distance. From behind, h is
+ * negative and the strip falls back behind the wall, which hides it.
+ *
+ * The strips of one face's triangles overlap: the stencil lets each pixel be
+ * painted once, or they'd show brighter there. */
+function stripMaterial(m: THREE.MeshBasicMaterial): void {
+  m.stencilWrite = true;
+  m.stencilRef = 1;
+  m.stencilFunc = THREE.NotEqualStencilFunc;
+  m.stencilZPass = THREE.ReplaceStencilOp;
+  m.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("void main() {", "attribute vec3 lift;\nvoid main() {")
+      .replace(
+        "#include <project_vertex>",
+        `#include <project_vertex>
+	vec3 liftV = (modelViewMatrix * vec4(lift, 0.0)).xyz;
+	float liftBy = length(liftV);
+	if (liftBy > 0.0) {
+		float h = -dot(liftV / liftBy, mvPosition.xyz);
+		float rest = h > 0.0 ? max(h - liftBy, 0.5 * liftBy) : h - liftBy;
+		gl_Position.z += projectionMatrix[3][2] * liftBy / rest;
+	}`,
+      );
+  };
+  m.customProgramCacheKey = () => "leaky-strip";
 }
 
 const FLY_KEYS = new Set([

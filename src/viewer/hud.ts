@@ -702,8 +702,8 @@ export function createHud(
   const inGameName = document.createElement("span");
   inGameName.textContent = "Show walls in game";
   inGameLabel.title =
-    "Project64 itself draws these walls, in the colors picked here. This is the only thing " +
-    "in this tool that writes to the game's memory; switching it off, or closing this page, " +
+    "Project64 itself draws these walls, in the colors picked here. This writes to the " +
+    "game's memory; switching it off, or closing this page, " +
     "takes them out again. The ROM and your save file aren't touched.";
   inGameLabel.append(inGameCheckbox, inGameName);
   inGameLabel.style.display = "none";

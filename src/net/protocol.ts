@@ -30,6 +30,8 @@ export interface StateMessage {
   floorHeight: number;
   ceilHeight: number;
   surfaceCount: number;
+  /** The area is a slide (its terrain type): any slope is slippery. */
+  slide?: boolean;
 }
 
 /** Whether the bridge currently has Project64. Sent on connect and whenever it
@@ -118,7 +120,18 @@ export interface WallsStatus {
   total: number;
 }
 
-export type ServerMessage = BridgeMessage | RomMessage | WallsStatus;
+/** What became of a TeleportMessage. */
+export interface TeleportResult {
+  type: "teleport";
+  id: number;
+  ok: boolean;
+  /** When not: why, a sentence in plain words. */
+  detail: string;
+  /** Where Mario was before, to put him back (when ok). */
+  from: Vec3 | null;
+}
+
+export type ServerMessage = BridgeMessage | RomMessage | WallsStatus | TeleportResult;
 
 /** A RamFrame has been taken in. The bridge keeps few of them on the way at
  * once, so a viewer that is busy is sent the newest state when it is ready
@@ -155,4 +168,15 @@ export interface WallsMessage {
   groups: WallGroup[];
 }
 
-export type ClientMessage = AckMessage | RomRequestMessage | WallsMessage;
+/** Put Mario down here (world units), if the game is in this level and area
+ * and he can be moved right now. Answered with a TeleportResult. */
+export interface TeleportMessage {
+  type: "teleport";
+  /** Comes back in the answer. */
+  id: number;
+  level: number;
+  area: number;
+  pos: Vec3;
+}
+
+export type ClientMessage = AckMessage | RomRequestMessage | WallsMessage | TeleportMessage;

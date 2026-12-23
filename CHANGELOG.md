@@ -4,6 +4,48 @@ Versions follow [semver](https://semver.org/). The version lives in
 `src/version.ts`; `src/version.test.ts` fails if this file, `package.json` or
 `bridge/package.json` disagree with it.
 
+## 1.7.1 — 2026-12-22
+
+### Fixed
+
+- **! boxes had the wrong colour** in the live game view while they were off
+  the game's screen or too far from Mario: all of them looked like wing cap
+  boxes, or like whichever box the game drew last. Each now has its own colour,
+  and other objects that change their look the same way are right too.
+
+## 1.7.0 — 2026-12-22
+
+### Added
+
+- **Put Mario anywhere.** Drag the little Mario in the corner into the level
+  and let go, and he's there in the running game. While he's held, a marker
+  shows where he'd land and whether that's safe. Lava, quicksand, death planes,
+  warps, wind, slopes he'd slide off and places he doesn't fit ask first; where
+  there is no floor he can't be put down. **Put him back** returns him.
+  - The spot is judged with the game's own collision checks, objects included.
+    Enemies, things that move and hazards a hack adds by itself aren't seen.
+  - Not while the game is in a cutscene, a dialog, a door, a warp or a cannon,
+    or while Mario holds or rides something.
+  - It writes Mario's position, speed, action and the camera's place to the
+    game's memory, only when he's put down. The ROM isn't touched; a star
+    collected afterwards is saved by the game as always.
+
+### Changed
+
+- **Leaky wall edges** lie flat on their wall instead of floating in front of
+  it, and are one even colour where they overlap.
+
+### Fixed
+
+- Two kinds of invisible wall were missing:
+  - **Cracks behind a fence or a low wall**, like the ones along the moat in
+    Castle Grounds. On the ground the fence pushes Mario across the crack, but
+    jumping over it he hits a wall up to the sky. Cracks up to 16 units wide
+    count now, instead of 6.
+  - **Floors hidden by a lower one.** Where the game finds the lower of two
+    overlapping floors first, Mario standing on the higher one is stopped at
+    the lower one's edge if there's a ceiling between them.
+
 ## 1.6.0 — 2026-12-22
 
 ### Added

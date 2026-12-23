@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "appVersion": "1.7.0",
+  "capturedAt": "2026-12-23T03:54:55.862Z",
+  "level": 11,
+  "area": 1,
+  "worldScale": 4,
+  "worldScaleVerified": true,
+  "profile": {
+    "wallThreshold": 0.01,
+    "select": "first",
+    "walls": "vanilla",
+    "known": true
+  },
+  "marioWorldPos": {
+    "x": 10491.9384765625,
+    "y": -1399.829345703125,
+    "z": -3749.883544921875
+  },
+  "label": "wall",
+  "note": "seems like floor overshadowing boundary is not fully marked? Missing invis wall",
+  "poolFile": "L11-A1-8e1bc4ea.json"
+}

@@ -107,15 +107,15 @@ describe("findWallLeak", () => {
     const tz = n.x;
     for (let k = 0; k < q.length; k += 3) {
       const [x, y, z] = [q[k], q[k + 1], q[k + 2]];
-      // Just in front of the wall (lifted clear of it, so it doesn't fight
-      // the wall for depth)…
-      const off = n.x * x + n.y * y + n.z * z + wall.originOffset;
-      expect(off).toBeGreaterThanOrEqual(STRIP_LIFT - 0.01);
-      expect(off).toBeLessThan(STRIP_LIFT + 3);
-      // …and in front of every triangle of the face it runs over.
+      // In the wall…
+      expect(Math.abs(n.x * x + n.y * y + n.z * z + wall.originOffset)).toBeLessThan(0.05);
+      // …and, by its lift, in front of every triangle of the face it runs over.
+      const [lx, ly, lz] = leak.leakLift!;
+      expect(Math.hypot(lx, ly, lz)).toBeGreaterThanOrEqual(STRIP_LIFT - 0.01);
+      expect(Math.hypot(lx, ly, lz)).toBeLessThan(STRIP_LIFT + 3.01);
       for (const w of p.end) {
         const m = w.normal;
-        expect(m.x * x + m.y * y + m.z * z + w.originOffset).toBeGreaterThan(0.5);
+        expect(m.x * (x + lx) + m.y * (y + ly) + m.z * (z + lz) + w.originOffset).toBeGreaterThan(0.5);
       }
       // …within its heights, at the +X end, and no more than the strip's width in.
       expect(y).toBeGreaterThanOrEqual(leak.yLow - 0.01);
