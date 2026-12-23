@@ -16,11 +16,31 @@ import type { Mat4 } from "../gfx/frame/state";
 
 const MAX_COMMANDS = 20000;
 const MAX_DEPTH = 32;
+const GROUP = 0x00a;
 
 /** Geo layouts give angles in degrees. */
 const fromDegrees = (d: number): number => Math.trunc((d << 15) / 180);
 
+/** One graph node the layout makes, with what drawing it needs. Kinds that
+ * only matter to a running game are plain groups. */
+export interface GeoNode {
+  /** GRAPH_NODE_TYPE_*, as gfx/frame/objects.ts reads them. */
+  type: number;
+  parent: GeoNode | null;
+  dl: number;
+  layer: number;
+  translation: number[];
+  rotation: number[];
+  scale: number;
+  /** Level of detail: from, to. Switch: how many cases. */
+  range: [number, number];
+  /** Switch: what picks the case. */
+  func: number;
+}
+
 export interface GeoWalk extends AreaGraph {
+  /** Every node, each before its children. */
+  nodes: GeoNode[];
   /** Why the walk stopped early, if it did. */
   error: string | null;
 }
@@ -28,11 +48,11 @@ export interface GeoWalk extends AreaGraph {
 /** Walk the geo layout at segmented address `geo`. */
 export function walkGeoLayout(ram: Ram, segs: number[], geo: number): GeoWalk {
   const displayLists: AreaDisplayList[] = [];
-  const out: GeoWalk = { displayLists, background: null, perspective: null, error: null };
+  const out: GeoWalk = { displayLists, background: null, perspective: null, nodes: [], error: null };
   const stack: { pc: number; depth: number }[] = [];
   // The node made last, and the ones open around it: what they do to a list.
-  interface Node { place: Mat4 | undefined; hidden: boolean }
-  const top: Node = { place: undefined, hidden: false };
+  interface Node { place: Mat4 | undefined; hidden: boolean; made: GeoNode | null }
+  const top: Node = { place: undefined, hidden: false, made: null };
   let open: Node[] = [];
   let last = top;
   let pc = resolveAddr(geo, segs);
@@ -52,13 +72,19 @@ export function walkGeoLayout(ram: Ram, segs: number[], geo: number): GeoWalk {
     const dl = (at: number, layer: number): void => {
       if (!ram.ok(pc + at, 4)) return;
       const addr = ram.u32(pc + at);
+      if (last.made) Object.assign(last.made, { dl: addr, layer });
       if (addr !== 0 && !last.hidden) {
         displayLists.push({ addr, layer, ...(last.place && { place: last.place }) });
       }
     };
     const parent = open[open.length - 1] ?? top;
-    const node = (place = parent.place, hidden = parent.hidden): void => {
-      last = { place, hidden };
+    const node = (place = parent.place, hidden = parent.hidden, what: Partial<GeoNode> = {}): void => {
+      const made: GeoNode = {
+        type: GROUP, parent: parent.made, dl: 0, layer: 0, translation: [0, 0, 0], rotation: [0, 0, 0],
+        scale: 1, range: [0, 0], func: 0, ...what,
+      };
+      out.nodes.push(made);
+      last = { place, hidden, made };
     };
     const vec = (at: number): number[] =>
       ram.ok(pc + at, 6) ? [ram.s16(pc + at), ram.s16(pc + at + 2), ram.s16(pc + at + 4)] : [0, 0, 0];
@@ -114,10 +140,17 @@ export function walkGeoLayout(ram: Ram, segs: number[], geo: number): GeoWalk {
         break;
       }
       case 0x0d: // level of detail: from, to
-        node(parent.place, parent.hidden || !showsUpClose(ram.s16(pc + 4), ram.s16(pc + 6)));
+        {
+          const range: [number, number] = [ram.s16(pc + 4), ram.s16(pc + 6)];
+          node(parent.place, parent.hidden || !showsUpClose(...range), { type: 0x00b, range });
+        }
         size = 8;
         break;
-      case 0x0e: case 0x16: case 0x18: case 0x1a: case 0x1e:
+      case 0x0e: // switch: how many cases, and the function that picks one
+        node(parent.place, parent.hidden, { type: 0x10c, range: [ram.s16(pc + 2), 0], func: ram.u32(pc + 4) });
+        size = 8;
+        break;
+      case 0x16: case 0x18: case 0x1a: case 0x1e:
         node();
         size = 8;
         break;
@@ -128,13 +161,13 @@ export function walkGeoLayout(ram: Ram, segs: number[], geo: number): GeoWalk {
       case 0x10: { // translate + rotate, shape set by p1 bits 4-6
         size = [16, 8, 8, 4][(p1 >> 4) & 3] ?? 4;
         if ((p1 >> 4) & 4) return fail("unknown translate/rotate layout");
-        const own = [
-          (): Mat4 => rotateXyz(vec(4), angles(10)),
-          (): Mat4 => rotateXyz(vec(2), [0, 0, 0]),
-          (): Mat4 => rotateXyz([0, 0, 0], angles(2)),
-          (): Mat4 => rotateXyz([0, 0, 0], [0, fromDegrees(ram.s16(pc + 2)), 0]),
-        ][(p1 >> 4) & 3];
-        node(under(own(), parent.place));
+        const [translation, rotation] = [
+          () => [vec(4), angles(10)],
+          () => [vec(2), [0, 0, 0]],
+          () => [[0, 0, 0], angles(2)],
+          () => [[0, 0, 0], [0, fromDegrees(ram.s16(pc + 2)), 0]],
+        ][(p1 >> 4) & 3]();
+        node(under(rotateXyz(translation, rotation), parent.place), parent.hidden, { type: 0x015, translation, rotation });
         if (p1 & 0x80) {
           dl(size, p1 & 0x0f);
           size += 4;
@@ -142,9 +175,17 @@ export function walkGeoLayout(ram: Ram, segs: number[], geo: number): GeoWalk {
         break;
       }
       case 0x11: case 0x12: case 0x14: case 0x1d: // translate / rotate / billboard / scale
-        if (cmd === 0x1d) node(ram.ok(pc + 4, 4) ? scaledBy(ram.u32(pc + 4) / 65536, parent.place) : parent.place);
-        else if (cmd === 0x12) node(under(rotateXyz([0, 0, 0], angles(2)), parent.place));
-        else node(under(rotateXyz(vec(2), [0, 0, 0]), parent.place));
+        if (cmd === 0x1d) {
+          const scale = ram.ok(pc + 4, 4) ? ram.u32(pc + 4) / 65536 : 1;
+          node(scaledBy(scale, parent.place), parent.hidden, { type: 0x01c, scale });
+        } else if (cmd === 0x12) {
+          const rotation = angles(2);
+          node(under(rotateXyz([0, 0, 0], rotation), parent.place), parent.hidden, { type: 0x017, rotation });
+        } else {
+          const translation = vec(2);
+          const type = cmd === 0x11 ? 0x016 : 0x01a;
+          node(under(rotateXyz(translation, [0, 0, 0]), parent.place), parent.hidden, { type, translation });
+        }
         size = 8;
         if (p1 & 0x80) {
           dl(8, p1 & 0x0f);
@@ -152,12 +193,12 @@ export function walkGeoLayout(ram: Ram, segs: number[], geo: number): GeoWalk {
         }
         break;
       case 0x13: // animated part: layer, translation, display list
-        node(under(rotateXyz(vec(2), [0, 0, 0]), parent.place));
+        node(under(rotateXyz(vec(2), [0, 0, 0]), parent.place), parent.hidden, { type: 0x019, translation: vec(2) });
         dl(8, p1);
         size = 12;
         break;
       case 0x15: // display list
-        node();
+        node(parent.place, parent.hidden, { type: 0x01b });
         dl(4, p1);
         size = 8;
         break;

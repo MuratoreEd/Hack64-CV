@@ -17,6 +17,7 @@ import {
   type TextureSource,
 } from "./f3d";
 import type { DecodedTexture } from "./texture";
+import type { StillPiece } from "./frame/frame";
 import { parseSkybox, type SkyboxImage } from "./skybox";
 
 export interface LevelFog {
@@ -56,6 +57,9 @@ export interface LevelSource {
   segs: readonly number[];
   pieces: readonly AreaDisplayList[];
   perspective: PerspectiveNode | null;
+  /** The objects in it, when no game is there to draw them: their parts,
+   * placed for STILL_CAMERA, and how many there are. */
+  objects?: { pieces: readonly StillPiece[]; count: number };
 }
 
 /** Parse the visual level geometry out of an RDRAM snapshot. Returns null when

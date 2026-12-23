@@ -171,6 +171,8 @@ export interface Hud {
   setSkyboxAvailable(available: boolean): void;
   /** Show/hide the fog toggle (once the level's fog is parsed). */
   setFogAvailable(available: boolean): void;
+  /** How many objects the textured level has to show (a ROM's; else 0). */
+  setModelObjects(count: number): void;
   /** Show/hide the "probing…" banner while probe runs are in flight (or the
    * probe is waiting on something — pass the reason as `text`). */
   setProbeBusy(busy: boolean, text?: string): void;
@@ -527,13 +529,17 @@ export function createHud(
     callbacks.onObjectCollision?.(on);
   });
   show(objects.row, false);
+  // A ROM's objects, drawn in the textured view; off for the bare level.
+  let modelObjectCount = 0;
+  const modelObjects = checkRow("Objects", true, (on) => viewer.setModelObjectsVisible(on));
+  modelObjects.row.title = "Coins, enemies, trees and the rest, as the level places them. Their collision shows while this is off.";
   const skybox = checkRow("Skybox", true, (on) => viewer.setSkyboxVisible(on));
   show(skybox.row, false);
   // The game's own fog; off until asked for, as it hides the level.
   const fog = checkRow("Fog", false, (on) => viewer.setFogEnabled(on));
   show(fog.row, false);
   display.body.append(
-    looks.root, gameNote, follower.row, surfaceRows, objects.row, skybox.row, fog.row,
+    looks.root, gameNote, follower.row, surfaceRows, modelObjects.row, objects.row, skybox.row, fog.row,
   );
   // Above the lists: those can be long.
   levelPane.append(display.root, items.root);
@@ -548,6 +554,7 @@ export function createHud(
     looks.buttons.textured.disabled = !texturedAvailable;
     show(follower.row, now === "game");
     show(surfaceRows, now === "collision");
+    show(modelObjects.row, now === "textured" && modelObjectCount > 0);
     gameNote.textContent = gameWhy;
     show(gameNote, gameWhy !== "");
   };
@@ -692,8 +699,8 @@ export function createHud(
     ["Click", "Inspect an invisible wall"],
     ["M", "Go to Mario"],
     ["G", "Follow the game's camera"],
-    ["H", "Screenshot mode"],
-    ["P", "Save a screenshot, in screenshot mode"],
+    ["U", "Screenshot mode: hide the panels"],
+    ["P", "Save a screenshot"],
   ]) {
     keys.append(el("dt", "", key), el("dd", "", what));
   }
@@ -752,8 +759,8 @@ export function createHud(
   applySpeed();
   speedRow.append(el("span", "", "Fly speed"), speed, speedValue);
 
-  const shotBtn = el("button", "quiet", "Screenshot (H)");
-  shotBtn.title = "Hide every panel for a clean view; P then saves a 16:9 picture. H or Esc brings the panels back.";
+  const shotBtn = el("button", "quiet", "Screenshot mode (U)");
+  shotBtn.title = "Hide every panel for a clean view. U or Esc brings them back. P saves a 16:9 picture at any time, without the panels.";
   shotBtn.addEventListener("click", () => shots.enter());
   const textures = createTexturePanel(container, () => `level${stage.level}-area${stage.area}`);
   const texturesBtn = el("button", "quiet", "Textures");
@@ -940,6 +947,11 @@ export function createHud(
     },
     setSkyboxAvailable(available) {
       show(skybox.row, available);
+    },
+    setModelObjects(count) {
+      modelObjectCount = count;
+      modelObjects.count.textContent = String(count);
+      syncLook();
     },
     setFogAvailable(available) {
       show(fog.row, available);

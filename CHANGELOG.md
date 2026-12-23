@@ -4,6 +4,27 @@ Versions follow [semver](https://semver.org/). The version lives in
 `src/version.ts`; `src/version.test.ts` fails if this file, `package.json` or
 `bridge/package.json` disagree with it.
 
+## 1.10.0 — 2026-12-23
+
+### Added
+
+- **Objects in the textured view of a ROM**: coins, enemies, trees, boxes,
+  doors and the rest, where the level places them, at their size and in the
+  first frame of their animation. No emulator needed, so any level can be
+  pictured as it looks on arrival. The **Objects** switch under *Display*
+  takes them out again for the bare level.
+  - Some of what an object looks like is set by the game's code. That is built
+    in for the original game's objects; one a hack brings of its own shows as
+    its script describes it, which can be the wrong size or pose.
+  - Shadows and water are still only in the live game view.
+
+### Changed
+
+- **P saves a screenshot at any time**, not only in screenshot mode. The panels
+  are never in the picture.
+- **Screenshot mode is now on U**, not H, which was too easy to hit by mistake
+  next to G (follow the game's camera).
+
 ## 1.9.0 — 2026-12-23
 
 ### Changed

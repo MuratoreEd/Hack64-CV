@@ -19,6 +19,8 @@ import {
 import { walkGeoLayout } from "./geo";
 import { buildModelFrom, type LevelModel } from "../gfx/level";
 import { multiply } from "../gfx/frame/matrix";
+import { STILL_CAMERA } from "../gfx/frame/frame";
+import { OBJECT_SCRATCH, placeObjects, type FloorFinder, type PlacedObject } from "./objectModels";
 import {
   findSpecialPresetTable,
   loadAreaTerrain,
@@ -369,11 +371,17 @@ export function romEntrySpawn(
   return spawn ? { pos: spawn.pos, yaw: spawn.yaw ?? 0 } : null;
 }
 
-/** The area's textured model: its geo layout walked and its display lists
+/** The area's textured model with its objects: its geo layout walked and its display lists
  * drawn through a stand-in RDRAM holding the area's segments, the way the
  * live view reads them out of the game's. Null when the area draws nothing;
- * a geo layout that can't be followed to its end adds to `warnings`. */
-export function buildRomAreaModel(info: RomInfo, load: RomAreaLoad, act: number): LevelModel | null {
+ * a geo layout that can't be followed to its end adds to `warnings`.
+ * `findFloor` puts the objects down that drop to the floor. */
+export function buildRomAreaModel(
+  info: RomInfo,
+  load: RomAreaLoad,
+  act: number,
+  findFloor: FloorFinder | null = null,
+): LevelModel | null {
   const area = load.source;
   if (!area) return null;
   // Code and text first, as openRom placed them, then each segment.
@@ -383,11 +391,12 @@ export function buildRomAreaModel(info: RomInfo, load: RomAreaLoad, act: number)
     placed.push([seg, bytes]);
     size += (bytes.length + 15) & ~15;
   }
-  const bytes = new Uint8Array(size + 16);
+  const scratch = (size + 15) & ~15;
+  const bytes = new Uint8Array(scratch + OBJECT_SCRATCH);
   bytes.set(info.ram);
   // A segment the area doesn't load points past the end: reads from it fail
   // instead of landing in the code.
-  const segs = new Array<number>(32).fill(size);
+  const segs = new Array<number>(32).fill(bytes.length);
   segs[2] = TEXT_RAM;
   let at = info.ram.length;
   for (const [seg, data] of placed) {
@@ -400,7 +409,48 @@ export function buildRomAreaModel(info: RomInfo, load: RomAreaLoad, act: number)
   const problem = graph.error && `geo layout: ${graph.error}`;
   if (problem && !load.warnings.includes(problem)) load.warnings.push(problem);
   graph.displayLists.push(...staticPieces(info, load, act, ram, segs));
-  return buildModelFrom(ram, segs, graph);
+  const model = buildModelFrom(ram, segs, graph);
+  if (model) {
+    model.source.objects = placeObjects(
+      placedObjects(info, load, act),
+      {
+        ram, segs, models: load.models, findFloor,
+        scratch: 0x80000000 + scratch,
+        segment: segmentLookup(info, area),
+      },
+      STILL_CAMERA,
+    );
+  }
+  return model;
+}
+
+/** Bytes by segment, as the area's objects see them. Segment 0 (and KSEG0
+ * addresses) is RAM itself: the stand-in RDRAM, which holds the hack's own
+ * code region and the blocks its code loads there. */
+const segmentLookup = (info: RomInfo, area: RomArea) => (seg: number): Uint8Array | undefined =>
+  seg === 0 || seg === 0x80 ? info.ram : area.segments.get(seg);
+
+/** What the area places in act `act`, except its static scenery (which is
+ * part of the level: staticPieces). */
+function placedObjects(info: RomInfo, load: RomAreaLoad, act: number): PlacedObject[] {
+  const out: PlacedObject[] = [];
+  for (const o of load.objects) {
+    if (o.area !== load.area || o.behavior === BHV_STATIC_OBJECT || !actsInclude(o.acts, act)) continue;
+    out.push({ ...o, angle: o.angle ?? [0, 0, 0] });
+  }
+  for (const sp of load.terrain?.specials ?? []) {
+    const preset = info.specialPresets?.get(sp.preset);
+    if (!preset || preset.behavior === BHV_STATIC_OBJECT) continue;
+    const param = preset.type === 2 ? sp.extra[1] ?? 0 : preset.type === 4 ? preset.defParam : 0;
+    out.push({
+      model: preset.model,
+      behavior: preset.behavior,
+      behParams: ((param & 0xff) << 16) >>> 0,
+      pos: sp.pos,
+      angle: [0, specialYaw(preset, sp), 0],
+    });
+  }
+  return out;
 }
 
 /** Stand-in owner ids for a ROM's placements (struct Surface.object of their
@@ -440,10 +490,7 @@ export function romObjectCollision(info: RomInfo, load: RomAreaLoad, act: number
   const objects: RomSolidObject[] = [];
   let unreadable = 0;
   if (!area) return { objects, unreadable };
-  // Segment 0 (and KSEG0 addresses) is RAM itself: the stand-in RDRAM, which
-  // holds the hack's own code region and the blocks its code loads there.
-  const segment = (seg: number): Uint8Array | undefined =>
-    seg === 0 || seg === 0x80 ? info.ram : area.segments.get(seg);
+  const segment = segmentLookup(info, area);
   const cache = new Map<number, BehaviorCollision | null>();
   const place = (
     behavior: number,

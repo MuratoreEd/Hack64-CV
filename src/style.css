@@ -863,10 +863,6 @@ canvas {
   color: #e6e8ee;
 }
 
-#app:not(.screenshot-mode) > .shot-frame {
-  display: none;
-}
-
 .shot-frame.shown,
 .shot-note.shown {
   opacity: 1;

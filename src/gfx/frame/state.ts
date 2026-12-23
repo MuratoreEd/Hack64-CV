@@ -60,6 +60,8 @@ export interface FrameDraw {
   source: number;
   /** Drawn exactly where the level is: through the camera and nothing else. */
   terrain: boolean;
+  /** Part of an object, in a level no game is drawing. */
+  object?: boolean;
   /** The matrix its first triangle was drawn through, model to eye. */
   modelview: Mat4;
 }
