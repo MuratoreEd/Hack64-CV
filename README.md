@@ -36,6 +36,9 @@ every wall reproduces on its own and gets drawn exactly where the game would sto
 - **Textured level view** — the game's real geometry, parsed straight from its display
   lists and textures in RAM, with faithful vertex lighting. For a ROM opened without the
   emulator it includes the objects, as the level places them (**Objects** takes them out).
+- **Replace textures** — in a ROM opened from a file, swap a level's textures for your own
+  pictures and save the result as a new ROM. Pictures a hack split over several textures are
+  found and handled as one. (Not yet for compressed textures, such as the original game's.)
 - **Skybox** — the loaded sky panorama, reconstructed from RAM.
 - **Fog** — the level's own fog color and range, parsed from its display lists
   (toggleable, off by default).

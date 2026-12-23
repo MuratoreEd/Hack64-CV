@@ -14,7 +14,7 @@ import { APP_VERSION } from "../version";
 import { createInfoPanel } from "./infoPanel";
 import { createInspector, hex, type InspectorInfo } from "./inspector";
 import { createScreenshots } from "./screenshots";
-import { createTexturePanel } from "./texturePanel";
+import { createTexturePanel, type TextureEditor } from "./texturePanel";
 import { createUpdatePanel } from "./updatePanel";
 import type { LevelModel } from "../gfx/level";
 import { checkRow, el, isTyping, prefs, section, segmented, show } from "./ui";
@@ -93,6 +93,9 @@ export interface HudCallbacks {
   onCaptureLabel?(label: "wall" | "clear", note: string): Promise<string>;
   /** A ROM file was picked to browse. */
   onLoadRom?(file: File): void;
+  /** "Open ROM…" was clicked. True: it is being seen to, don't ask for a
+   * file here. */
+  onOpenRom?(): boolean;
   /** Browse the open ROM again (from live), at the stage the game is on. */
   onBrowseRom?(): void;
   /** A stage was picked in the ROM panel. `area` null = the level's default. */
@@ -161,7 +164,7 @@ export interface Hud {
   /** Show the inspector for a picked anomaly, or null to clear it. */
   setInspector(info: InspectorInfo | null): void;
   /** Hand the texture viewer the level's textures (null: none). */
-  setLevelTextures(model: LevelModel | null): void;
+  setLevelTextures(model: LevelModel | null, editor?: TextureEditor | null): void;
   /** Show/hide the textured-view toggle (once a level model is parsed). */
   setTexturedAvailable(available: boolean): void;
   /** Show/hide the live game view's toggles (while its frames arrive), or
@@ -268,7 +271,9 @@ export function createHud(
   });
   const romBtn = el("button", "quiet", "Open ROM…");
   romBtn.title = "Open a .z64/.n64/.v64 file and browse its levels without the emulator";
-  romBtn.addEventListener("click", () => romInput.click());
+  romBtn.addEventListener("click", () => {
+    if (!callbacks.onOpenRom?.()) romInput.click();
+  });
   const sourceBtns = el("div", "btn-row");
   sourceBtns.append(connectBtn, romBtn);
 
@@ -928,8 +933,8 @@ export function createHud(
     setInspector(info) {
       inspector.set(info, info ? swatchHex(colors[info.kind]) : "");
     },
-    setLevelTextures(model) {
-      textures.setModel(model);
+    setLevelTextures(model, editor) {
+      textures.setModel(model, editor);
       const n = (model?.textures.length ?? 0) + (model?.skybox ? 1 : 0);
       setTextureCount(n);
       if (n === 0) textures.close();

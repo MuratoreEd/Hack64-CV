@@ -18,6 +18,7 @@ import {
 } from "./f3d";
 import type { DecodedTexture } from "./texture";
 import type { StillPiece } from "./frame/frame";
+import { textureId } from "./pictures";
 import { parseSkybox, type SkyboxImage } from "./skybox";
 
 export interface LevelFog {
@@ -142,15 +143,7 @@ function collectTextures(batches: GfxBatch[]): LevelTexture[] {
   for (const b of batches) {
     const { texture, source } = b;
     if (!texture || !source) continue;
-    const id = [
-      source.segAddr,
-      source.fmt,
-      source.siz,
-      texture.width,
-      texture.height,
-      source.tlutSegAddr,
-      source.palette,
-    ].join(":");
+    const id = textureId(b);
     const tris = b.positions.length / 9;
     const seen = byImage.get(id);
     if (seen) seen.triangles += tris;

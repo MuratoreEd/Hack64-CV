@@ -23,7 +23,8 @@ import { LOOPBACK_HOST, verifyClient } from "./wsGuard.js";
 import { startBridgeSession, stopOnExit } from "./session.js";
 import { parsePort } from "./args.js";
 import { NO_WEBVIEW, allowForeground, messageBox, runWindow, showExisting, windowOf } from "./appWindow.js";
-import { pickFolder, picturesFolder } from "./folderPicker.js";
+import { pickFolder, pickRom, picturesFolder } from "./folderPicker.js";
+import { RomFiles, serveRomFiles } from "./romFile.js";
 import { Screenshots, serveScreenshots } from "./screenshots.js";
 import { SELF_CHECK_ARG, Updater, selfCheckLine, serveUpdate } from "./update.js";
 import { endProcess, openFolder, openLink, startProgram } from "./win32.js";
@@ -45,6 +46,8 @@ const WINDOW_ARG = "--window";
 const OWNER_ARG = "--owner=";
 /** This process is the folder picker of another one, starting at this folder. */
 const PICK_ARG = "--pick-folder=";
+/** The same for a ROM file. */
+const PICK_ROM_ARG = "--pick-rom";
 
 const APP_NAME = __DEV_TOOLS__ ? "Scry Dev" : "Scry";
 /** A folder's name in `parent`: what it was called before the app was named
@@ -80,6 +83,7 @@ const MIME: Record<string, string> = {
 
 let updater: Updater | null = null;
 let shots: Screenshots | null = null;
+let roms: RomFiles | null = null;
 
 function serveStatic(req: http.IncomingMessage, res: http.ServerResponse): void {
   const url = (req.url ?? "/").split("?")[0];
@@ -90,6 +94,7 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse): void 
   }
   if (updater && serveUpdate(updater, req, res)) return;
   if (shots && serveScreenshots(shots, req, res)) return;
+  if (roms && serveRomFiles(roms, req, res)) return;
   // Normalize and refuse anything that escapes the dist directory. (A bare
   // prefix test would also admit a sibling such as "dist-old/".)
   const rel = url === "/" ? "index.html" : url.replace(/^\/+/, "");
@@ -172,11 +177,11 @@ function windowProcess(args: string[], port: number): never {
   endProcess(runWindow({ title: APP_NAME, port, dataDir, owner }));
 }
 
-/** The folder picker process: prints what was picked, if anything. */
-function pickProcess(current: string, port: number): never {
+/** A picker process: prints what was picked, if anything. */
+function pickProcess(pick: () => string | null): never {
   try {
-    const folder = pickFolder("Where to save screenshots", current, windowOf(port));
-    if (folder) fs.writeSync(1, folder);
+    const picked = pick();
+    if (picked) fs.writeSync(1, picked);
     endProcess(0);
   } catch {
     endProcess(1);
@@ -184,10 +189,10 @@ function pickProcess(current: string, port: number): never {
 }
 
 let picker: ChildProcess | null = null;
-function askForFolder(current: string, port: number): Promise<string | null> {
+function ask(what: string, port: number): Promise<string | null> {
   return new Promise((resolve, reject) => {
     allowForeground();
-    const p = spawn(process.execPath, [__filename, `${PICK_ARG}${current}`, `--port=${port}`], {
+    const p = spawn(process.execPath, [__filename, what, `--port=${port}`], {
       stdio: ["ignore", "pipe", "ignore"],
     });
     picker = p;
@@ -197,7 +202,7 @@ function askForFolder(current: string, port: number): Promise<string | null> {
     p.on("close", (code) => {
       picker = null;
       if (code === 0) resolve(Buffer.concat(parts).toString("utf8") || null);
-      else reject(new Error("Windows didn't open the folder picker"));
+      else reject(new Error("Windows didn't open its file dialog"));
     });
   });
 }
@@ -261,7 +266,10 @@ async function main(): Promise<void> {
   }
   if (args.includes(WINDOW_ARG)) windowProcess(args, port);
   const picking = args.find((a) => a.startsWith(PICK_ARG));
-  if (picking !== undefined) pickProcess(picking.slice(PICK_ARG.length), port);
+  if (picking !== undefined) {
+    pickProcess(() => pickFolder("Where to save screenshots", picking.slice(PICK_ARG.length), windowOf(port)));
+  }
+  if (args.includes(PICK_ROM_ARG)) pickProcess(() => pickRom("Open a ROM", windowOf(port)));
   const url = `http://localhost:${port}`;
 
   if (afterUpdate) {
@@ -300,9 +308,10 @@ async function main(): Promise<void> {
     shots = new Screenshots({
       settingsFile: path.join(dataDir, "settings.json"),
       defaultFolder: folderIn(picturesFolder() ?? path.join(os.homedir(), "Pictures"), APP_NAME, __DEV_TOOLS__ ? "Dev64CV" : "Hack64 CV"),
-      pick: (current) => askForFolder(current, port),
+      pick: (current) => ask(`${PICK_ARG}${current}`, port),
       open: openFolder,
     });
+    roms = new RomFiles(() => ask(PICK_ROM_ARG, port));
     const stop = (): void => {
       picker?.kill();
       updater?.stop();

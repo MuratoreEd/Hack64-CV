@@ -3,7 +3,7 @@ import { decompress, normalizeRom, romHeaderName } from "./romImage";
 import { listRomLevels, loadRomLevel, segmentBytes } from "./levelScript";
 import { findSpecialPresets, loadAreaTerrain } from "./terrain";
 import { detectCollisionScale } from "./scale";
-import { findSegment2, romEntrySpawn, staticPieces, type RomAreaLoad, type RomInfo } from "./romSession";
+import { courseOfLevel, findSegment2, romEntrySpawn, staticPieces, type RomAreaLoad, type RomInfo } from "./romSession";
 import { Ram } from "../gfx/ram";
 import type { ScriptObject } from "../objects/levelScript";
 import { parseSurfacePool, SurfaceKind } from "../collision/surface";
@@ -225,6 +225,13 @@ function miniRom(): Uint8Array {
   w.at(DATA + 0x40).u8(...collision([[0, 0, 0], [0, 0, 100], [100, 0, 0]], [[0, 1, 2]]).bytes);
   return w.at(0x340000).done();
 }
+
+describe("courseOfLevel", () => {
+  it("counts the ending as course 25, whose name hacks give to a level there", () => {
+    expect(courseOfLevel(25)).toBe(25);
+    expect(courseOfLevel(16)).toBe(0);
+  });
+});
 
 describe("level script from ROM", () => {
   const rom = miniRom();
