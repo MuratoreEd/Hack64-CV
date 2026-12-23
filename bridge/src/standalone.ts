@@ -17,14 +17,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { format } from "node:util";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { WebSocketServer } from "ws";
 import { LOOPBACK_HOST, verifyClient } from "./wsGuard.js";
 import { startBridgeSession, stopOnExit } from "./session.js";
 import { parsePort } from "./args.js";
-import { NO_WEBVIEW, allowForeground, messageBox, runWindow, showExisting } from "./appWindow.js";
+import { NO_WEBVIEW, allowForeground, messageBox, runWindow, showExisting, windowOf } from "./appWindow.js";
+import { pickFolder, picturesFolder } from "./folderPicker.js";
+import { Screenshots, serveScreenshots } from "./screenshots.js";
 import { SELF_CHECK_ARG, Updater, selfCheckLine, serveUpdate } from "./update.js";
-import { endProcess, openLink, startProgram } from "./win32.js";
+import { endProcess, openFolder, openLink, startProgram } from "./win32.js";
 import { HEALTH_PATH } from "../../src/net/update.js";
 import { APP_VERSION as VERSION } from "../../src/version.js";
 
@@ -41,6 +43,8 @@ const BROWSER_ARG = "--browser";
 /** This process is the window of another one (appWindow.ts). */
 const WINDOW_ARG = "--window";
 const OWNER_ARG = "--owner=";
+/** This process is the folder picker of another one, starting at this folder. */
+const PICK_ARG = "--pick-folder=";
 
 const APP_NAME = __DEV_TOOLS__ ? "Dev64CV" : "Hack64 CV";
 /** The window's place, the page's settings and the log of the last run. */
@@ -68,6 +72,7 @@ const MIME: Record<string, string> = {
 // --- HTTP static serving of the embedded viewer ---
 
 let updater: Updater | null = null;
+let shots: Screenshots | null = null;
 
 function serveStatic(req: http.IncomingMessage, res: http.ServerResponse): void {
   const url = (req.url ?? "/").split("?")[0];
@@ -77,6 +82,7 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse): void 
     return;
   }
   if (updater && serveUpdate(updater, req, res)) return;
+  if (shots && serveScreenshots(shots, req, res)) return;
   // Normalize and refuse anything that escapes the dist directory. (A bare
   // prefix test would also admit a sibling such as "dist-old/".)
   const rel = url === "/" ? "index.html" : url.replace(/^\/+/, "");
@@ -159,6 +165,36 @@ function windowProcess(args: string[], port: number): never {
   endProcess(runWindow({ title: APP_NAME, port, dataDir, owner }));
 }
 
+/** The folder picker process: prints what was picked, if anything. */
+function pickProcess(current: string, port: number): never {
+  try {
+    const folder = pickFolder("Where to save screenshots", current, windowOf(port));
+    if (folder) fs.writeSync(1, folder);
+    endProcess(0);
+  } catch {
+    endProcess(1);
+  }
+}
+
+let picker: ChildProcess | null = null;
+function askForFolder(current: string, port: number): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    allowForeground();
+    const p = spawn(process.execPath, [__filename, `${PICK_ARG}${current}`, `--port=${port}`], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    picker = p;
+    const parts: Buffer[] = [];
+    p.stdout.on("data", (d: Buffer) => parts.push(d));
+    p.on("error", reject);
+    p.on("close", (code) => {
+      picker = null;
+      if (code === 0) resolve(Buffer.concat(parts).toString("utf8") || null);
+      else reject(new Error("Windows didn't open the folder picker"));
+    });
+  });
+}
+
 /** Is another instance of us already serving on this port? Asked of the
  * address we actually bind (not "localhost", which may resolve to ::1 first
  * and cost the full timeout before falling back). */
@@ -217,6 +253,8 @@ async function main(): Promise<void> {
     die((err as Error).message);
   }
   if (args.includes(WINDOW_ARG)) windowProcess(args, port);
+  const picking = args.find((a) => a.startsWith(PICK_ARG));
+  if (picking !== undefined) pickProcess(picking.slice(PICK_ARG.length), port);
   const url = `http://localhost:${port}`;
 
   if (afterUpdate) {
@@ -252,7 +290,14 @@ async function main(): Promise<void> {
     startLog();
     console.log(`${APP_NAME} v${VERSION} running at ${url}`);
     const stopBridge = startBridgeSession(wss);
+    shots = new Screenshots({
+      settingsFile: path.join(dataDir, "settings.json"),
+      defaultFolder: path.join(picturesFolder() ?? path.join(os.homedir(), "Pictures"), APP_NAME),
+      pick: (current) => askForFolder(current, port),
+      open: openFolder,
+    });
     const stop = (): void => {
+      picker?.kill();
       updater?.stop();
       stopBridge();
     };

@@ -20,39 +20,453 @@ canvas {
   display: block;
 }
 
+/* --- The sidebar (viewer/hud.ts) --- */
+
 .hud {
   position: absolute;
   top: 12px;
   left: 12px;
-  min-width: 210px;
-  padding: 12px 14px;
-  background: rgba(20, 22, 30, 0.82);
-  border: 1px solid #2a2e3a;
-  border-radius: 8px;
-  font-size: 13px;
-  backdrop-filter: blur(4px);
-  user-select: none;
-  /* The panel can outgrow a small window (star and red-coin lists). */
+  width: 296px;
   max-height: calc(100% - 24px);
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: #363b4a transparent;
+  display: flex;
+  flex-direction: column;
+  background: rgba(20, 22, 30, 0.92);
+  border: 1px solid #2a2e3a;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.4;
+  backdrop-filter: blur(6px);
+  user-select: none;
 }
 
-/* Camera-to-Mario: a quiet button under the position readout. */
-.hud button.jump-mario {
-  margin: 0 0 6px;
-  padding: 4px 8px;
-  background: #2a2e3a;
-  color: #c2c6d2;
+.hud-top,
+.hud-foot {
+  flex: none;
+  padding: 12px 14px;
+}
+
+.hud-top {
+  border-bottom: 1px solid #2a2e3a;
+}
+
+.hud-foot {
+  padding: 8px 14px 12px;
+  border-top: 1px solid #2a2e3a;
+}
+
+.hud .pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: break-word;
+  scrollbar-width: thin;
+  scrollbar-color: #4a5060 transparent;
+}
+
+.hud .title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.hud h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* Buttons: one plain blue one for the main action, quiet ones for the rest. */
+.hud button {
+  padding: 6px 10px;
+  background: #2563eb;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.hud button:hover {
+  background: #1d4ed8;
+}
+
+.hud button.quiet {
+  background: #2d3240;
+  color: #d5d8e1;
+}
+
+.hud button.quiet:hover {
+  background: #3a4052;
+}
+
+.hud button.small {
+  padding: 3px 8px;
   font-size: 11px;
 }
 
-.hud button.jump-mario:hover {
-  background: #363b4a;
+.hud button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
-/* Star / red-coin legend swatches, echoing the badges in the scene. */
+.hud button.quiet:disabled:hover {
+  background: #2d3240;
+}
+
+.hud button.link,
+.inspector button.link {
+  padding: 2px 0;
+  background: none;
+  border: none;
+  color: #8ab4ff;
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.hud button.link:hover,
+.inspector button.link:hover {
+  background: none;
+  color: #b5ceff;
+}
+
+.hud button:focus-visible,
+.hud input:focus-visible,
+.hud select:focus-visible,
+.inspector button:focus-visible {
+  outline: 2px solid #8ab4ff;
+  outline-offset: 1px;
+}
+
+.hud button.guide-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  background: #2d3240;
+  color: #d5d8e1;
+  font-weight: 600;
+}
+
+.hud button.guide-btn:hover {
+  background: #3a4052;
+}
+
+.hud .btn-row {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0 2px;
+}
+
+.hud .btn-row button {
+  flex: 1 1 auto;
+  white-space: nowrap;
+}
+
+/* Several choices, one of them on. */
+.hud .segmented {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  background: #0f1117;
+  border-radius: 7px;
+}
+
+.hud .segmented button {
+  flex: 1 1 auto;
+  padding: 4px 9px;
+  background: none;
+  color: #a9afbd;
+  border-radius: 5px;
+}
+
+.hud .segmented button:hover:not(:disabled) {
+  color: #fff;
+}
+
+.hud .segmented button[aria-pressed="true"] {
+  background: #3a4052;
+  color: #fff;
+}
+
+.hud .sec-body > .segmented {
+  margin: 2px 0 6px;
+}
+
+.hud .tabs button {
+  flex-basis: 0;
+}
+
+/* A line with a name on the left and something to set or read on the right. */
+.hud .row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+
+.hud label.row {
+  cursor: pointer;
+}
+
+.hud .row .name {
+  flex: 1;
+  min-width: 0;
+}
+
+.hud .row.sub {
+  margin-left: 42px;
+  font-size: 12px;
+  color: #c2c6d2;
+}
+
+.hud .row.apart {
+  margin-top: 6px;
+}
+
+.hud input[type="checkbox"] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+.hud .count {
+  color: #a9afbd;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud .hint {
+  margin: 4px 0;
+  font-size: 12px;
+  color: #a9afbd;
+  white-space: pre-line;
+}
+
+.hud .hint.under {
+  margin-left: 22px;
+}
+
+.hud .hint.error {
+  color: #f87171;
+}
+
+.hud .hint.active {
+  color: #f5b342;
+}
+
+/* Sections of the level tab. */
+.hud .sec {
+  padding: 8px 14px 10px;
+  border-top: 1px solid #2a2e3a;
+}
+
+.hud .sec-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+
+.hud .sec-head .count {
+  font-weight: 600;
+  color: #e6e8ee;
+}
+
+.hud button.sec-toggle {
+  flex: 1;
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 0;
+  background: none;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+
+/* An arrow that turns when what it stands for is open. */
+.hud .sec-toggle .caret::before,
+.hud button.caret::before {
+  content: "";
+  display: block;
+  width: 5px;
+  height: 5px;
+  border: solid #a9afbd;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+
+.hud .sec-toggle[aria-expanded="true"] .caret::before,
+.hud button.caret[aria-expanded="true"]::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.hud button.caret {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: none;
+  border-radius: 4px;
+}
+
+.hud button.caret:hover:not(:disabled) {
+  background: #3a4052;
+}
+
+.hud .sec-body.off .row:not(.apart) {
+  opacity: 0.45;
+}
+
+/* Where the level comes from. */
+.hud .source {
+  padding: 12px 14px;
+}
+
+.hud .status {
+  display: flex;
+  gap: 8px;
+  color: #c2c6d2;
+}
+
+.hud .status::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: #6b7080;
+}
+
+.hud .status.connected::before {
+  background: #4ade80;
+}
+
+.hud .status.trying::before {
+  background: #fbbf24;
+}
+
+.hud .rom-panel {
+  margin-top: 10px;
+}
+
+.hud .rom-name {
+  margin-bottom: 4px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud select {
+  width: 100%;
+  margin: 2px 0;
+  padding: 5px 4px;
+  background: #2d3240;
+  color: #e6e8ee;
+  border: 1px solid #3a4052;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.hud select:disabled {
+  color: #7d8494;
+}
+
+.hud .rom-row {
+  display: flex;
+  gap: 4px;
+}
+
+.hud .rom-row select {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.hud .rom-row select:last-child {
+  flex-grow: 2;
+}
+
+.hud .place {
+  font-size: 12px;
+  color: #a9afbd;
+  white-space: pre-line;
+}
+
+.hud .place:not(:empty) {
+  margin-top: 8px;
+}
+
+.hud .place-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: #a9afbd;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud button.verdict {
+  padding: 4px 0 0;
+  background: none;
+  font-size: 12px;
+}
+
+.hud button.verdict:hover {
+  text-decoration: underline;
+}
+
+.hud .verdict.ok {
+  color: #4ade80;
+}
+
+.hud .verdict.bad {
+  color: #ff6b95;
+}
+
+/* Shown while wall results are still being computed, so half-baked overlays
+   aren't mistaken for real walls. */
+.hud .probing {
+  margin: 2px 0 4px;
+  font-size: 12px;
+  color: #fbbf24;
+  animation: probing-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes probing-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud .probing {
+    animation: none;
+  }
+}
+
+/* Legend swatches; the stars and items echo their badges in the scene. */
+.hud .swatch {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+
 .hud .swatch.marker-star {
   background: #ffd21f;
   border-radius: 0;
@@ -73,63 +487,34 @@ canvas {
   clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
 
-/* Fold/unfold caret at the end of a star / red-coin / secret row. */
-.hud label button.caret {
-  width: auto;
-  margin: 0; /* the count before it already pushes to the right edge */
-  padding: 0 6px;
-  background: none;
-  color: #9aa0ad;
-  font-size: 12px;
-  line-height: 18px;
-  border-radius: 4px;
-}
-
-.hud label button.caret:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
-}
-
-.hud label button.caret:disabled {
-  color: #4a4f5c;
-  cursor: default;
-}
-
-.hud label button.caret:disabled:hover {
-  background: none;
-}
-
 .hud .swatch.marker-box {
   background: #f2c218;
   border-radius: 2px;
   box-shadow: inset 0 0 0 1px #5a3d00;
 }
 
-/* Jump lists: one compact row per star / red coin, scrolling past ~6 rows. */
+/* Jump lists: one compact row per star / red coin, scrolling past ~7 rows. */
 .hud .jump-list {
-  max-width: 300px;
-  max-height: 132px;
-  margin: 0 0 4px 20px;
+  max-height: 168px;
+  margin: 0 0 6px 16px;
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: #363b4a transparent;
+  scrollbar-color: #4a5060 transparent;
 }
 
 .hud .jump-list button {
   display: flex;
   gap: 6px;
   align-items: baseline;
-  margin: 0;
-  padding: 2px 6px;
+  width: 100%;
+  padding: 3px 6px;
   background: none;
   color: #c2c6d2;
   border-radius: 4px;
-  font-size: 11px;
   text-align: left;
 }
 
-/* A hack's star names can be long: the list must not widen the whole panel.
-   The full text is in the row's tooltip. */
+/* The full text is in the row's tooltip. */
 .hud .jump-list button > span:first-child {
   min-width: 0;
   overflow: hidden;
@@ -137,8 +522,8 @@ canvas {
   white-space: nowrap;
 }
 
-.hud .jump-list button:hover {
-  background: rgba(255, 255, 255, 0.08);
+.hud .jump-list button:hover:not(:disabled) {
+  background: #3a4052;
   color: #fff;
 }
 
@@ -158,117 +543,96 @@ canvas {
 }
 
 .hud .jump-list button:disabled {
-  cursor: default;
-}
-
-.hud .jump-list button:disabled:hover {
-  background: none;
-  color: #7d8494;
+  opacity: 1;
 }
 
 .hud .jump-list .note {
   margin-left: auto;
   padding-left: 8px;
-  color: #6b7080;
+  color: #7d8494;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.hud h1 {
-  margin: 0 0 8px;
-  font-size: 14px;
+/* Ground-truth capture (corpus labelling). */
+.hud .capture-note {
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px 8px;
+  background: #0f1117;
+  color: #e6e8ee;
+  border: 1px solid #3a4052;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+}
+
+/* The settings tab. */
+.hud .group {
+  padding: 10px 14px 12px;
+}
+
+.hud .group + .group {
+  border-top: 1px solid #2a2e3a;
+}
+
+.hud .group h2 {
+  margin: 0 0 4px;
+  font-size: 13px;
   font-weight: 600;
 }
 
-.hud h1 .version {
-  margin-left: 6px;
-  font-size: 10px;
-  font-weight: 400;
-  color: #6b7280;
-}
-
-.hud button {
-  width: 100%;
-  margin: 2px 0 8px;
-  padding: 6px 8px;
-  background: #2563eb;
-  color: #fff;
-  border: none;
+.hud .path {
+  padding: 5px 8px;
+  background: #0f1117;
   border-radius: 6px;
   font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.hud input.color {
+  width: 34px;
+  height: 20px;
+  padding: 0;
+  background: none;
+  border: none;
   cursor: pointer;
 }
 
-.hud button:hover {
-  background: #1d4ed8;
+.hud input.color::-webkit-color-swatch-wrapper {
+  padding: 0;
 }
 
-/* The connect button while a connection is up (it then says "Disconnect"). */
-.hud button.secondary {
-  background: #2a2e3a;
-  color: #c2c6d2;
+.hud input.color::-webkit-color-swatch {
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 5px;
 }
 
-.hud button.secondary:hover {
-  background: #363b4a;
-}
-
-.hud .context {
-  margin: 6px 0;
-  font-size: 11px;
-  line-height: 1.5;
-  color: #9aa0ad;
-  white-space: pre-line;
-}
-
-.hud .status.connected {
-  color: #4ade80;
-}
-
-.hud .status {
-  margin-bottom: 10px;
+.hud .keys {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 4px 0 0;
   font-size: 12px;
-  color: #9aa0ad;
 }
 
-/* Probe-in-flight banner: shown while wall results are still being computed,
-   so half-baked overlays aren't mistaken for real walls. */
-.hud .probing {
-  margin: -6px 0 10px;
-  font-size: 12px;
-  color: #fbbf24;
-  animation: probing-pulse 1.2s ease-in-out infinite;
+.hud .keys dt {
+  color: #fff;
 }
 
-@keyframes probing-pulse {
-  50% {
-    opacity: 0.4;
-  }
+.hud .keys dd {
+  margin: 0;
+  color: #a9afbd;
 }
 
 .hud .oracle {
-  margin: 8px 0;
-  padding: 8px 10px;
-  border-radius: 6px;
-  font-size: 11px;
-  line-height: 1.6;
-  border: 1px solid #2a2e3a;
-}
-
-.hud .oracle.ok {
-  background: rgba(74, 222, 128, 0.08);
-  border-color: rgba(74, 222, 128, 0.4);
-}
-
-.hud .oracle.bad {
-  background: rgba(255, 45, 111, 0.08);
-  border-color: rgba(255, 45, 111, 0.45);
+  margin: 6px 0;
+  font-size: 12px;
 }
 
 .hud .oracle-head {
   font-weight: 600;
-  font-size: 12px;
-  margin-bottom: 4px;
 }
 
 .hud .oracle.ok .oracle-head {
@@ -276,264 +640,91 @@ canvas {
 }
 
 .hud .oracle.bad .oracle-head {
-  color: #ff2d6f;
+  color: #ff6b95;
 }
 
 .hud .oracle-line {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: #9aa0ad;
-  white-space: nowrap;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  color: #a9afbd;
+  white-space: pre-wrap;
 }
 
-.hud label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 4px 0;
-  cursor: pointer;
-}
-
-.hud .swatch {
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
-  display: inline-block;
-}
-
-/* Color-picker swatch: strip the native input chrome so it reads as a plain
-   clickable color square, same footprint as a static .swatch. */
-.hud input.swatch {
-  padding: 0;
-  border: none;
-  background: none;
-  cursor: pointer;
-  -webkit-appearance: none;
-  appearance: none;
-}
-
-.hud input.swatch::-webkit-color-swatch-wrapper {
-  padding: 0;
-}
-
-.hud input.swatch::-webkit-color-swatch {
-  border: none;
-  border-radius: 3px;
-}
-
-.hud .count {
-  margin-left: auto;
-  color: #9aa0ad;
-  font-variant-numeric: tabular-nums;
-}
-
-/* Fly-speed slider row. */
-.hud label.speed {
-  margin-top: 8px;
+.hud .speed {
   font-size: 12px;
   color: #c2c6d2;
 }
 
-.hud label.speed input[type="range"] {
+.hud .speed input {
   flex: 1;
   min-width: 0;
   accent-color: #2563eb;
   cursor: pointer;
 }
 
-.hud .hint {
-  margin-top: 10px;
-  font-size: 11px;
-  line-height: 1.4;
-  color: #6b7080;
+.hud .speed .count {
+  min-width: 34px;
+  text-align: right;
 }
 
-.hud .hint.error {
-  color: #f87171;
-}
-
-/* Under "Object collision": its walls are probed only while the game is paused. */
-.hud .hint.object-walls {
-  margin: 0 0 6px 22px;
-  /* Wrap at the panel's width instead of widening it. */
-  width: 0;
-  min-width: calc(100% - 22px);
-}
-.hud .hint.object-walls.active {
-  color: #f5b342;
-}
-
-/* Per-kind anomaly sub-toggles, indented under the master "Invisible walls". */
-.hud label.sub {
-  margin: 2px 0 2px 20px;
-  font-size: 12px;
-  color: #c2c6d2;
-}
-
-.hud label.sub .swatch {
-  width: 10px;
-  height: 10px;
-}
-
-/* Inspector panel: shown when an anomaly quad is clicked. */
-.hud .inspector {
-  margin: 10px 0 2px;
-  padding: 7px 10px;
-  background: rgba(255, 255, 255, 0.05);
-  border-left: 3px solid #ff2d6f;
-  border-radius: 4px;
-}
-
-.hud .insp-title {
-  font-weight: 600;
-  font-size: 12px;
-  margin-bottom: 3px;
-  text-transform: capitalize;
-}
-
-.hud .insp-body {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  line-height: 1.55;
-  color: #9aa0ad;
-  white-space: pre-line;
-}
-
-/* Ground-truth capture panel (corpus labelling). */
-.hud .capture {
-  margin: 10px 0 2px;
-  padding: 7px 10px;
-  background: rgba(255, 255, 255, 0.05);
-  border-left: 3px solid #38bdf8;
-  border-radius: 4px;
-}
-
-.hud .capture-note {
-  width: 100%;
-  margin: 2px 0 4px;
-  padding: 4px 6px;
-  background: #12141c;
-  color: #e6e8ee;
+/* What a clicked wall is about, beside the sidebar (viewer/inspector.ts). */
+.inspector {
+  position: absolute;
+  left: 320px;
+  bottom: 12px;
+  width: 270px;
+  max-width: calc(100% - 332px);
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  padding: 10px 14px;
+  background: rgba(20, 22, 30, 0.92);
   border: 1px solid #2a2e3a;
-  border-radius: 4px;
-  font-size: 11px;
-}
-
-.hud .capture-row {
-  display: flex;
-  gap: 6px;
-}
-
-.hud .capture-row button {
-  margin: 0;
-  padding: 4px 6px;
-  font-size: 11px;
-  background: #0e7490;
-}
-
-.hud .capture-row button:hover {
-  background: #155e75;
-}
-
-.hud .capture .hint {
-  margin-top: 5px;
-}
-
-/* ROM panel: the open ROM's name, then level / area / act pickers. */
-.hud .rom-panel {
-  margin: 0 0 8px;
-  padding: 6px 8px;
-  border-left: 3px solid #2563eb;
-  background: rgba(37, 99, 235, 0.08);
-  border-radius: 4px;
-}
-
-.hud .rom-name {
+  border-top: 3px solid #ff2d6f;
+  border-radius: 10px;
   font-size: 12px;
+  line-height: 1.5;
+}
+
+.inspector .insp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.inspector .insp-title {
+  font-size: 13px;
   font-weight: 600;
-  color: #c2c6d2;
-  margin-bottom: 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.hud .rom-panel button {
-  margin-bottom: 2px;
-}
-
-.hud .rom-panel select {
-  width: 100%;
-  margin: 2px 0;
-  padding: 3px 4px;
-  background: #2a2e3a;
-  color: #e5e7eb;
-  border: 1px solid #3a3f4e;
+.inspector .insp-close {
+  width: 24px;
+  height: 24px;
+  margin-right: -6px;
+  padding: 0;
+  background: none;
+  border: none;
   border-radius: 4px;
-  font-size: 12px;
+  color: #a9afbd;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
 }
 
-.hud .rom-panel select:disabled {
-  color: #6b7080;
+.inspector .insp-close:hover {
+  background: #2d3240;
+  color: #fff;
 }
 
-.hud .rom-row {
-  display: flex;
-  gap: 4px;
-}
-
-.hud .rom-row select {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-.hud .rom-panel .hint {
-  margin-top: 4px;
+.inspector .insp-body {
+  margin: 2px 0 6px;
+  color: #c2c6d2;
+  font-variant-numeric: tabular-nums;
   white-space: pre-line;
 }
 
-/* The "?" in the title: opens the collision guide. */
-.hud h1 {
-  display: flex;
-  align-items: baseline;
-}
-.hud h1 button.guide-btn {
-  width: 20px;
-  height: 20px;
-  margin: 0 0 0 auto;
-  padding: 0;
-  border-radius: 50%;
-  background: #2a2e3a;
+.inspector .insp-note {
+  margin-bottom: 6px;
   color: #c2c6d2;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 20px;
-  align-self: center;
-}
-.hud h1 button.guide-btn:hover {
-  background: #363b4a;
-}
-
-/* Inspector: a plain-language note, then a link into the guide. */
-.hud .insp-note {
-  margin-top: 5px;
-  font-size: 11px;
-  line-height: 1.45;
-  color: #c2c6d2;
-  width: 0;
-  min-width: 100%;
-}
-.hud button.insp-more {
-  width: auto;
-  margin: 6px 0 0;
-  padding: 0;
-  background: none;
-  color: #7aa7ff;
-  font-size: 11px;
-  text-decoration: underline;
-}
-.hud button.insp-more:hover {
-  background: none;
-  color: #a5c4ff;
 }
 
 /* The collision guide: a panel on the right, over the scene. */
@@ -542,7 +733,7 @@ canvas {
   top: 12px;
   right: 12px;
   bottom: 12px;
-  width: min(460px, calc(100% - 300px));
+  width: min(460px, calc(100% - 332px));
   display: flex;
   flex-direction: column;
   background: rgba(20, 22, 30, 0.94);
@@ -637,67 +828,46 @@ canvas {
   margin: 0 0 8px;
 }
 
-/* A sub-option under a kind's toggle (leaky edges: include mild ones). */
-.hud label.sub.sub2 {
-  margin-left: 44px;
-  font-size: 11px;
-  color: #9aa0ad;
-}
-
-/* Leaky edges: 2D (strip on the wall) / 3D (cells in front) switch. */
-.hud .view-switch {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin: 2px 0 2px 44px;
-  font-size: 11px;
-  color: #9aa0ad;
-}
-.hud .view-switch span {
-  margin-right: 4px;
-  white-space: nowrap;
-}
-.hud .view-switch button {
-  width: auto;
-  flex: 0 0 auto;
-  margin: 0;
-  padding: 0 7px;
-  font-size: 11px;
-  line-height: 17px;
-  border: 1px solid #4a5060;
-  border-radius: 4px;
-  background: transparent;
-  color: #9aa0ad;
-  cursor: pointer;
-}
-.hud .view-switch button.on {
-  background: #3a4256;
-  color: #e6e9f0;
-  border-color: #6a7390;
-}
-
-/* Screenshot mode (H): nothing over the 3D view but a note on how to leave,
- * which fades out on its own. */
-#app.screenshot-mode > :not(canvas):not(.shot-note) {
+/* Screenshot mode (viewer/screenshots.ts): nothing over the 3D view but, for a
+ * moment, what the keys do and what a 16:9 picture takes in. */
+#app.screenshot-mode > :not(canvas):not(.shot-note):not(.shot-frame) {
   display: none !important;
 }
 
+.shot-frame,
 .shot-note {
   position: absolute;
-  top: 12px;
   left: 50%;
-  transform: translateX(-50%);
-  padding: 6px 12px;
-  background: rgba(20, 22, 30, 0.82);
-  border: 1px solid #2a2e3a;
-  border-radius: 6px;
-  font-size: 12px;
-  color: #c2c6d2;
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.4s;
 }
 
+.shot-frame {
+  top: 50%;
+  transform: translate(-50%, -50%);
+  outline: 1px solid rgba(255, 255, 255, 0.8);
+  outline-offset: -1px;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45);
+}
+
+.shot-note {
+  bottom: 24px;
+  max-width: 90%;
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  background: rgba(20, 22, 30, 0.92);
+  border: 1px solid #2a2e3a;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #e6e8ee;
+}
+
+#app:not(.screenshot-mode) > .shot-frame {
+  display: none;
+}
+
+.shot-frame.shown,
 .shot-note.shown {
   opacity: 1;
   transition: none;
@@ -824,8 +994,7 @@ canvas {
 
 /* A newer release: the notice at the top of the HUD. */
 .hud .update {
-  contain: inline-size; /* long text wraps instead of widening the HUD */
-  margin: 0 0 10px;
+  margin: 12px 14px 0;
   padding: 8px 10px;
   border: 1px solid rgba(37, 99, 235, 0.6);
   border-radius: 6px;

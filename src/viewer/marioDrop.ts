@@ -1,7 +1,8 @@
 // The little Mario in the corner: picked up and dragged into the level, he is
 // put down there in the running game. What's under him is judged all the
 // while (collision/landing.ts, asked through `aim`); a risky spot asks first,
-// one without a floor sends him back to his corner.
+// one without a floor sends him back to his corner. Enemies nearby are only
+// pointed out, while he's held and once more when he's there.
 
 import type { Landing } from "../collision/landing";
 import type { Vec3 } from "../net/protocol";
@@ -90,7 +91,10 @@ export function createMarioDrop(container: HTMLElement, callbacks: MarioDropCall
     card.style.display = "none";
     if (!drag) callbacks.mark(null);
   };
-  const send = (pos: Vec3): void => {
+  /** What to look out for where he was sent. */
+  let alert = "";
+  const send = (pos: Vec3, watchOut = ""): void => {
+    alert = watchOut;
     waiting = true;
     peg.classList.add("away");
     showBack();
@@ -109,12 +113,12 @@ export function createMarioDrop(container: HTMLElement, callbacks: MarioDropCall
     const no = el("button", "drop-no", "Cancel");
     yes.addEventListener("click", () => {
       card.style.display = "none";
-      send(l.pos!);
+      send(l.pos!, l.alert);
     });
     no.addEventListener("click", closeCard);
     const row = el("div", "drop-row");
     row.append(no, yes);
-    card.replaceChildren(el("strong", "", "Are you sure?"), ...l.reasons.map((r) => el("p", "", r)), row);
+    card.replaceChildren(el("strong", "", "Are you sure?"), ...[...l.reasons, ...(l.alert ? [l.alert] : [])].map((r) => el("p", "", r)), row);
     card.style.display = "";
     no.focus();
   };
@@ -145,9 +149,11 @@ export function createMarioDrop(container: HTMLElement, callbacks: MarioDropCall
     callbacks.mark(landing);
     label.style.display = landing ? "" : "none";
     if (!landing) return;
-    label.dataset.verdict = landing.verdict;
-    label.textContent =
-      landing.verdict === "safe" ? landing.note || "Safe to land" : landing.reasons.join(" ");
+    const { verdict, alert: watchOut, note, reasons } = landing;
+    const safe = verdict === "safe";
+    label.dataset.verdict = safe && watchOut ? "risky" : verdict;
+    const about = safe ? [watchOut || note ? note : "Safe to land"] : reasons;
+    label.textContent = [...about, watchOut ? `⚠ ${watchOut}` : ""].filter(Boolean).join(" ");
     const left = drag.x + 30 + label.offsetWidth > window.innerWidth;
     label.style.transform = `translate(${drag.x + (left ? -30 - label.offsetWidth : 30)}px, ${drag.y + 8}px)`;
   };
@@ -183,7 +189,7 @@ export function createMarioDrop(container: HTMLElement, callbacks: MarioDropCall
     if (!l) {
       if (over && peg.contains(over)) say(HINT);
     } else if (!l.pos) say(l.reasons.join(" "), true);
-    else if (l.verdict === "safe") send(l.pos);
+    else if (l.verdict === "safe") send(l.pos, l.alert);
     else ask(l);
   });
   peg.addEventListener("pointercancel", cancel);
@@ -216,7 +222,8 @@ export function createMarioDrop(container: HTMLElement, callbacks: MarioDropCall
     done(from) {
       was = from;
       settled();
-      say(from ? "Mario's there." : "Mario's back where he was.");
+      if (!from) say("Mario's back where he was.");
+      else say(alert ? `Mario's there. ⚠ ${alert}` : "Mario's there.", !!alert);
     },
     failed(why) {
       settled();

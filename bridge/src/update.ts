@@ -331,7 +331,7 @@ export class Updater {
 /** Is this request from the viewer's own page? Any site open in the browser
  * can send a POST to localhost; none can put our address in Origin, and one
  * that points its own name at 127.0.0.1 shows up as that name. */
-function fromOurPage(req: http.IncomingMessage): boolean {
+export function fromOurPage(req: http.IncomingMessage): boolean {
   const { origin, host } = req.headers;
   return (
     !!origin && origin === `http://${host}` && isAllowedOrigin(origin) && req.headers[UPDATE_HEADER] === "1"
