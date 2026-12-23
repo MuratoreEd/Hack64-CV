@@ -67,7 +67,7 @@ export class Rdram {
     if (this.order === "dword") bytes.swap32();
   }
 
-  /** For writing whole words to RDRAM (gameWalls.ts). */
+  /** For writing whole words to RDRAM (gameWalls.ts, teleport.ts). */
   openWriter(): { words(addr: number, values: Uint32Array): void; close(): void } {
     const out = new ProcessWriter(this.proc.pid);
     return {

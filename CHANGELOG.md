@@ -4,6 +4,23 @@ Versions follow [semver](https://semver.org/). The version lives in
 `src/version.ts`; `src/version.test.ts` fails if this file, `package.json` or
 `bridge/package.json` disagree with it.
 
+## 1.7.0 — unreleased
+
+### Added
+
+- **Put Mario anywhere.** Drag the little Mario in the corner into the level
+  and let go, and he's there in the running game. While he's held, a marker
+  shows where he'd land and whether that's safe. Lava, quicksand, death planes,
+  warps, wind, slopes he'd slide off and places he doesn't fit ask first; where
+  there is no floor he can't be put down. **Put him back** returns him.
+  - The spot is judged with the game's own collision checks, objects included.
+    Enemies, things that move and hazards a hack adds by itself aren't seen.
+  - Not while the game is in a cutscene, a dialog, a door, a warp or a cannon,
+    or while Mario holds or rides something.
+  - It writes Mario's position, speed, action and the camera's place to the
+    game's memory, only when he's put down. The ROM isn't touched; a star
+    collected afterwards is saved by the game as always.
+
 ## 1.6.0 — 2026-12-22
 
 ### Added

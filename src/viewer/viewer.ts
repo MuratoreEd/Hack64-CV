@@ -2,6 +2,7 @@
 // the live-swappable collision mesh + Mario marker.
 
 import * as THREE from "three";
+import type { Vec3 } from "../net/protocol";
 import type { Surface, LevelBounds } from "../collision/surface";
 import { SurfaceKind, deriveLevelBounds } from "../collision/surface";
 import { SURFACE_FLAG_DYNAMIC } from "../collision/constants";
@@ -105,6 +106,7 @@ export class Viewer {
     [SurfaceKind.Ceiling]: true,
   };
   private marioMarker: THREE.Sprite | null = null;
+  private landingSpot: THREE.Group | null = null;
   /** The badge's way to where the last game frame put Mario. */
   private marioGlide: { from: THREE.Vector3; to: THREE.Vector3; start: number } | null = null;
   // Star / red-coin badges: one sprite per object, one shared material per
@@ -1029,6 +1031,54 @@ export class Viewer {
     this.needsRender = true;
   }
 
+  /** The line of sight through a point of the window, in collision space. */
+  sightAt(clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.camera.updateMatrixWorld();
+    this.raycaster.setFromCamera(
+      new THREE.Vector2(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1,
+      ),
+      this.camera,
+    );
+    const zs = this.zFlip ? -1 : 1;
+    const { origin: o, direction: d } = this.raycaster.ray;
+    return { origin: { x: o.x, y: o.y, z: o.z * zs }, dir: { x: d.x, y: d.y, z: d.z * zs } };
+  }
+
+  /** Whether a kind of surface can be seen: with the collision view on, the
+   * hidden ones can't. */
+  showsKind(kind: SurfaceKind): boolean {
+    return this.staticView?.group.visible === false || this.kindVisible[kind];
+  }
+
+  /** Mark where Mario would land (collision space; null: nowhere). */
+  setLandingSpot(pos: Vec3 | null, color = 0xffffff): void {
+    if (!pos && !this.landingSpot?.visible) return;
+    if (!this.landingSpot) {
+      // A ring on the floor and a post above it, over everything: the floor
+      // may be hidden behind the level's scenery.
+      const material = new THREE.MeshBasicMaterial({
+        transparent: true, opacity: 0.85, depthTest: false, side: THREE.DoubleSide, fog: false,
+      });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.72, 1, 40).rotateX(-Math.PI / 2), material);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 3.2, 8).translate(0, 1.6, 0), material);
+      this.landingSpot = new THREE.Group().add(ring, post);
+      for (const m of [ring, post]) m.renderOrder = 5;
+      this.scene.add(this.landingSpot);
+    }
+    const spot = this.landingSpot;
+    spot.visible = pos !== null;
+    if (pos) {
+      spot.position.set(pos.x, pos.y, pos.z * (this.zFlip ? -1 : 1));
+      // Mario's own width (50 around), but never too small to see.
+      spot.scale.setScalar(Math.max(50 / this.modelScale, this.camera.position.distanceTo(spot.position) * 0.02));
+      ((spot.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial).color.setHex(color);
+    }
+    this.needsRender = true;
+  }
+
   /** Replace a kind's badges. Positions are collision-space, like Mario's. */
   setMarkers(kind: MarkerKind, points: { x: number; y: number; z: number }[]): void {
     const group = this.markerGroups[kind];
@@ -1266,6 +1316,7 @@ export class Viewer {
     }
     const hidden = [...badges, this.anomalyGroup, this.helpers];
     if (this.skyboxGroup) hidden.push(this.skyboxGroup);
+    if (this.landingSpot) hidden.push(this.landingSpot);
     const was = hidden.map((o) => o.visible);
     for (const o of hidden) o.visible = false;
 

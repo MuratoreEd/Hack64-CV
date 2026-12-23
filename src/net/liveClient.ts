@@ -2,7 +2,7 @@
 // game's memory from the streamed changes, reads each frame out of it
 // (liveFrames.ts) and forwards it to the viewer.
 
-import type { ServerMessage, ClientMessage, WallsStatus } from "./protocol";
+import type { ServerMessage, ClientMessage, TeleportResult, WallsStatus } from "./protocol";
 import { LiveFrames, type FrameHandlers } from "./liveFrames";
 import { decodeRamFrame } from "./ramFrame";
 
@@ -14,6 +14,8 @@ export interface LiveHandlers extends FrameHandlers {
   onBridge?(attached: boolean, detail: string): void;
   /** How drawing walls in the game is going. */
   onWalls?(status: WallsStatus): void;
+  /** What became of moving Mario. */
+  onTeleport?(result: TeleportResult): void;
   /** A range of the cartridge ROM that was asked for, or null if the bridge
    * has no ROM image (or the range is outside it). */
   onRom?(offset: number, length: number, bytes: Uint8Array | null): void;
@@ -153,6 +155,8 @@ export class LiveClient {
       this.handlers.onBridge?.(msg.attached, msg.detail);
     } else if (msg.type === "walls") {
       this.handlers.onWalls?.(msg);
+    } else if (msg.type === "teleport") {
+      this.handlers.onTeleport?.(msg);
     } else if (msg.type === "rom") {
       const bytes = msg.base64 ? new Uint8Array(base64ToArrayBuffer(msg.base64)) : null;
       this.handlers.onRom?.(

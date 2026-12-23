@@ -14,6 +14,7 @@ const US = {
   gMarioStates: 0x8033b170, // struct MarioState
   gSurfacesAllocated: 0x80361170, // s32
   sSurfacePool: 0x8038ee9c, // struct Surface* (pointer)
+  gCurrentArea: 0x8032ddcc, // struct Area*
 } as const;
 
 // struct MarioState field offsets (US), from include/types.h.
@@ -30,8 +31,13 @@ const MARIO = {
  * image shorter than this has no game in it. */
 export const MIN_IMAGE = 0x400000;
 
+/** Area.terrainType, and its value for slides. */
+const AREA_TERRAIN = 2;
+const TERRAIN_SLIDE = 6;
+
 export function readState(ram: Ram): StateMessage {
   const m = US.gMarioStates;
+  const area = ram.u32(US.gCurrentArea);
   return {
     type: "state",
     level: ram.s16(US.gCurrLevelNum),
@@ -47,6 +53,7 @@ export function readState(ram: Ram): StateMessage {
     floorHeight: ram.f32(m + MARIO.floorHeight),
     ceilHeight: ram.f32(m + MARIO.ceilHeight),
     surfaceCount: ram.u32(US.gSurfacesAllocated) | 0,
+    slide: ram.ok(area, 4) && (ram.s16(area + AREA_TERRAIN) & 7) === TERRAIN_SLIDE,
   };
 }
 

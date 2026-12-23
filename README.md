@@ -26,8 +26,11 @@ every wall reproduces on its own and gets drawn exactly where the game would sto
   water, everything), placed in the world so you can fly around in it beside the invisible
   walls, or look through the game's camera (G).
 - **Show walls in game** — Project64 itself draws the invisible walls while you play, in the
-  colors picked in the viewer. Off by default: it is the one feature that writes to the
-  game's memory (never the ROM or your save file).
+  colors picked in the viewer. Off by default, as it writes to the game's memory (never the
+  ROM or your save file).
+- **Put Mario anywhere** — drag the little Mario in the corner into the level and he's there
+  in the running game. Where he'd land is checked as you drag: lava, quicksand, death planes,
+  slopes and spots he doesn't fit ask first. **Put him back** undoes it.
 - **Textured level view** — the game's real geometry, parsed straight from its display
   lists and textures in RAM, with faithful vertex lighting.
 - **Skybox** — the loaded sky panorama, reconstructed from RAM.
@@ -78,9 +81,10 @@ to your own machine:
   from the browser's same-origin policy and any site you happen to have open
   could otherwise ask the bridge for a RAM dump.
 
-The bridge writes to the game's memory only while "Show walls in game" is on. A page can
-ask for shapes and colors, not for an address or raw bytes: the bridge decides where they
-go, and takes them out again when the page closes.
+The bridge writes to the game's memory only while "Show walls in game" is on, and when you
+put Mario somewhere. A page can ask for shapes and colors, or for a place in the level for
+Mario, not for an address or raw bytes: the bridge decides where they go. The walls are
+taken out again when the page closes.
 
 There is no telemetry, and nothing about you, your game or your ROMs is ever sent
 anywhere. The only outbound connection is the public exe's update check: when the

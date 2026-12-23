@@ -886,3 +886,137 @@ canvas {
   color: #8ab4ff;
   font-size: 11px;
 }
+
+/* The Mario to drag into the level (viewer/marioDrop.ts). */
+.drop-corner {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  font-size: 12px;
+  user-select: none;
+  pointer-events: none;
+}
+
+.drop-corner > * {
+  pointer-events: auto;
+}
+
+.drop-peg {
+  width: 60px;
+  height: 80px;
+  padding: 0;
+  background: rgba(20, 22, 30, 0.82);
+  border: 1px solid #2a2e3a;
+  border-radius: 10px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.drop-peg:hover {
+  border-color: #4b5263;
+}
+
+.drop-peg:hover svg {
+  transform: translateY(-3px);
+}
+
+.drop-peg svg {
+  display: block;
+  margin: auto;
+  transition: transform 0.15s;
+  pointer-events: none;
+}
+
+.drop-peg:active {
+  cursor: grabbing;
+}
+
+.drop-peg.away svg {
+  opacity: 0.2;
+}
+
+.drop-says,
+.drop-card {
+  max-width: 270px;
+  padding: 8px 11px;
+  background: rgba(20, 22, 30, 0.92);
+  border: 1px solid #2a2e3a;
+  border-radius: 8px;
+  line-height: 1.45;
+}
+
+.drop-says.bad {
+  color: #fbbf24;
+}
+
+.drop-card p {
+  margin: 6px 0 0;
+  color: #fbbf24;
+}
+
+.drop-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.drop-row button,
+.drop-back {
+  padding: 6px 9px;
+  background: #2a2e3a;
+  color: #c2c6d2;
+  border: none;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.drop-row button:hover,
+.drop-back:hover {
+  background: #363b4a;
+}
+
+.drop-row button.drop-yes {
+  background: #b45309;
+  color: #fff;
+}
+
+.drop-row button.drop-yes:hover {
+  background: #92400e;
+}
+
+.drop-ghost,
+.drop-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.drop-ghost {
+  width: 40px;
+  height: 64px;
+  transform-origin: 20px 4px;
+}
+
+.drop-label {
+  max-width: 230px;
+  padding: 4px 8px;
+  background: rgba(20, 22, 30, 0.9);
+  border-left: 3px solid #4ade80;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.drop-label[data-verdict="risky"] {
+  border-color: #fbbf24;
+}
+
+.drop-label[data-verdict="impossible"] {
+  border-color: #f87171;
+}
