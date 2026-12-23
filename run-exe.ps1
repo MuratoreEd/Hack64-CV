@@ -1,4 +1,4 @@
-# Runs the packaged viewer (dist-exe\InvisibleWallViewer.exe) for testing.
+# Runs the packaged Scry (dist-exe\InvisibleWallViewer.exe) for testing.
 # If any code the exe is built from changed since the last build, the exe is
 # rebuilt first (seconds to a minute), so this always runs the current code. Then it
 # starts the exe, which opens the viewer in its window.

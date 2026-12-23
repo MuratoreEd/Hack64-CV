@@ -77,7 +77,7 @@ function printState(rd: Rdram): void {
 }
 
 function main(): void {
-  console.log(`SM64 Invisible Wall Viewer bridge v${APP_VERSION}`);
+  console.log(`Scry bridge v${APP_VERSION}`);
   const args = process.argv.slice(2);
   try {
     if (args.includes("--dump")) {

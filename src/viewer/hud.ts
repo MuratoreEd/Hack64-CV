@@ -210,7 +210,7 @@ export function createHud(
   // --- Title and tabs ---------------------------------------------------------
 
   const top = el("div", "hud-top");
-  const title = el("h1", "", "Invisible Wall Viewer");
+  const title = el("h1", "", "Scry");
   const guide = createInfoPanel(container);
   const guideBtn = el("button", "guide-btn", "?");
   guideBtn.title = "Collision guide: what each kind of bad collision is and how to fix it";

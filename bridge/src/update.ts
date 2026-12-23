@@ -26,21 +26,29 @@ import {
 export interface ReleaseSource {
   /** Answers with the newest release (never a draft or a prerelease). */
   api: string;
-  /** Where a release's files must come from. */
-  downloads: string;
-  /** The file to take from it. */
-  asset: string;
+  /** Where a release's files must come from: any of these. */
+  downloads: string[];
+  /** The file to take from it: the first of these it has. */
+  assets: string[];
 }
 
+/** The repository goes by its number, which stays when it is renamed. Copies
+ * up to 1.8.0 (Hack64 CV) go by its old name, and refuse files from any other:
+ * don't rename it without leaving them a release there (README.md). */
 export const GITHUB: ReleaseSource = {
-  api: "https://api.github.com/repos/MuratoreEd/Hack64-CV/releases/latest",
-  downloads: "https://github.com/MuratoreEd/Hack64-CV/releases/download/",
-  asset: "Hack64CV.exe",
+  api: "https://api.github.com/repositories/1304610080/releases/latest",
+  downloads: [
+    "https://github.com/MuratoreEd/Scry64/releases/download/",
+    "https://github.com/MuratoreEd/Hack64-CV/releases/download/",
+  ],
+  assets: ["Scry64.exe", "Hack64CV.exe"],
 };
 
 /** Run with this, the exe says which version it is and ends: how a download
  * is tried out before it replaces anything. */
 export const SELF_CHECK_ARG = "--self-check";
+/** Copies from before the app was called Scry wait for exactly this: it keeps
+ * the old name for good. */
 export const selfCheckLine = (version: string): string => `hack64cv ${version} ok`;
 
 const CHECK_TIMEOUT_MS = 10_000;
@@ -85,11 +93,12 @@ export function parseRelease(json: unknown, source: ReleaseSource): Release | nu
   if (!r || typeof r !== "object" || r.draft === true || r.prerelease === true) return null;
   const parts = typeof r.tag_name === "string" ? versionParts(r.tag_name) : null;
   if (!parts || !Array.isArray(r.assets)) return null;
-  const a = (r.assets as (Record<string, unknown> | null)[]).find((x) => x?.name === source.asset);
+  const files = r.assets as (Record<string, unknown> | null)[];
+  const a = source.assets.map((name) => files.find((x) => x?.name === name)).find((x) => x);
   if (!a) return null;
   const { browser_download_url: url, size, digest } = a;
   const sha = typeof digest === "string" ? /^sha256:([0-9a-f]{64})$/i.exec(digest) : null;
-  if (typeof url !== "string" || !url.startsWith(source.downloads) || !sha) return null;
+  if (typeof url !== "string" || !source.downloads.some((from) => url.startsWith(from)) || !sha) return null;
   if (typeof size !== "number" || !Number.isInteger(size) || size <= 0 || size > MAX_SIZE) return null;
   return {
     version: parts.join("."),
@@ -129,7 +138,7 @@ export async function download(
   let timer = setTimeout(() => stalled.abort(), stallMs);
   try {
     const res = await fetch(release.url, {
-      headers: { "user-agent": "Hack64CV" },
+      headers: { "user-agent": "Scry" },
       signal: AbortSignal.any([signal, stalled.signal]),
     });
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
@@ -268,7 +277,7 @@ export class Updater {
     const source = this.o.source ?? GITHUB;
     try {
       const res = await fetch(source.api, {
-        headers: { "user-agent": "Hack64CV", accept: "application/vnd.github+json" },
+        headers: { "user-agent": "Scry", accept: "application/vnd.github+json" },
         signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
       });
       return res.ok ? parseRelease(await res.json(), source) : null;

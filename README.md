@@ -1,7 +1,8 @@
-# SM64 Invisible Wall Viewer
+# Scry
 
-An interactive 3D viewer that finds the **invisible walls** in Super Mario 64 ROM
-hacks by faithfully reimplementing the game's collision engine and probing the
+*To scry: to see what is hidden.* Until 1.8.0 this was called Hack64 CV.
+
+An interactive 3D viewer for Super Mario 64 ROM hacks. It finds the **invisible walls** by faithfully reimplementing the game's collision engine and probing the
 level live from emulator RAM.
 
 Most SM64 "invisible walls" aren't placed on purpose — they're an emergent artifact
@@ -44,7 +45,7 @@ every wall reproduces on its own and gets drawn exactly where the game would sto
 
 ## Quick start (no install)
 
-1. Download **`Hack64CV.exe`** from the
+1. Download **`Scry64.exe`** from the
    [latest release](../../releases/latest).
 2. Double-click it. The viewer opens in a window of its own; right-click its
    taskbar button to pin it.
@@ -60,11 +61,11 @@ The window uses the WebView2 that comes with Windows. On a PC without it, or if
 you start the exe with `--browser`, the viewer opens in your browser instead.
 Either way it can also be opened in a browser at <http://localhost:8081> while the
 tool is running. Its settings and the log of the last run (`log.txt`) are kept in
-`%LOCALAPPDATA%\Hack64CV`.
+`%LOCALAPPDATA%\Scry` (`Hack64CV` if you had it under its old name).
 
 **Updates:** from 1.5.0 on, the viewer tells you when there is a newer release,
 and its **Update** button installs it and restarts the tool. The version you had
-is kept next to it as `Hack64CV-previous.exe`; delete it whenever you like, or
+is kept next to it with `-previous` in its name; delete it whenever you like, or
 run it to go back. Untick **Check for updates** under **Settings** to
 turn this off.
 
@@ -92,7 +93,7 @@ taken out again when the page closes.
 There is no telemetry, and nothing about you, your game or your ROMs is ever sent
 anywhere. The only outbound connection is the public exe's update check: when the
 viewer opens it asks GitHub for this project's newest release (GitHub sees your IP
-address and the name "Hack64CV", as with any download), and it downloads one only
+address and the name "Scry", as with any download), and it downloads one only
 when you click **Update**. With **Check for updates** off, it makes no outbound
 connection at all; running from source, or from `build:exe`, never makes one. Only the viewer's
 own page can start an update, not another site open in your browser.
@@ -182,7 +183,7 @@ npm run dev       # Vite dev server (viewer)
 npm run typecheck # type-check the viewer, the bridge and the scripts
 npm run build     # type-check + production build
 npm run build:exe # package the standalone exe (dist-exe/InvisibleWallViewer.exe)
-npm run build:release # package the public release (dist-exe/Hack64CV.exe)
+npm run build:release # package the public release (dist-exe/Scry64.exe)
 ```
 
 `build:exe` is the everyday build and keeps the development tools (the
@@ -195,7 +196,11 @@ ignore or refuse it:
 
 - the tag is `v` plus the version in `src/version.ts` (`v1.6.0`): the exe is asked
   for its version before it is installed, and it must be the same;
-- the file is called exactly `Hack64CV.exe` and comes from `npm run build:release`;
+- it has both `Scry64.exe` and `Hack64CV.exe` from `npm run build:release`. They are
+  the same file; copies up to 1.8.0 only know the second name;
+- the repository is still called `Hack64-CV`. Copies up to 1.8.0 refuse downloads from
+  any other name, so renaming it cuts them off unless a new repository with the old name
+  holds a release (1.9.0 or later) for them. Later copies follow a rename to `Scry64`;
 - the release text is shown in the viewer as it is written, under "What's new".
 
 `npm test` is the fast suite. **`npm run corpus` is the gate for any change to
