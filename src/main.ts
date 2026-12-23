@@ -2,6 +2,7 @@
 // from Project64 when the user connects to the bridge.
 import "./style.css";
 import { Viewer } from "./viewer/viewer";
+import { dangerAlert, dangersNear } from "./objects/enemies";
 import { createHud } from "./viewer/hud";
 import { createMarioDrop } from "./viewer/marioDrop";
 import { NO_FLOOR, judgeLanding, spotInSight } from "./collision/landing";
@@ -134,6 +135,11 @@ const hud = createHud(app, viewer, {
     objectCollisionOn = on;
     updateObjectGroups();
   },
+  onInspectorClose: () => {
+    pickedSegment = null;
+    viewer.highlightSegment(null);
+    hud.setInspector(null);
+  },
   onWallsInGame: (on) => {
     wallsInGame = on;
     syncWallsInGame();
@@ -172,9 +178,16 @@ const marioDrop = createMarioDrop(app, {
     const spot = spotInSight(
       [...staticSurfaces(), ...landingLevel.objects], worldScale, origin, dir, (k) => viewer.showsKind(k),
     );
-    return spot ? judgeLanding(landingLevel.all, worldScale, spot, lastState?.slide) : NO_FLOOR;
+    if (!spot) return NO_FLOOR;
+    const landing = judgeLanding(landingLevel.all, worldScale, spot, lastState?.slide);
+    if (landing.pos && lastObjects) landing.alert = dangerAlert(dangersNear(lastObjects, landing.pos));
+    return landing;
   },
-  mark: (l) => viewer.setLandingSpot(l?.pos ? toScene(l.pos) : null, l ? LANDING_COLOR[l.verdict] : undefined),
+  mark: (l) =>
+    viewer.setLandingSpot(
+      l?.pos ? toScene(l.pos) : null,
+      l ? LANDING_COLOR[l.verdict === "safe" && l.alert ? "risky" : l.verdict] : undefined,
+    ),
   drop: (pos) => {
     if (!lastState) return;
     puttingBack = pos === putBackTo;
@@ -1791,8 +1804,8 @@ function showRomStage(level: number, area: number | null, act: number): void {
   const start = romMarioStart();
   viewer.setMarioPosition(start ? toScene(start) : null);
   hud.setMarioAvailable(start !== null);
-  hud.setMarioLabel("Jump to Mario's start");
-  hud.setStatus(`Browsing ${info.fileName} — Connect goes back to the game`, false, false);
+  hud.setMarioLabel("Go to start");
+  hud.setStatus(`Browsing ${info.fileName}`, false, false);
   hud.setContext(level, load.area, start, worldScale, true, "mario starts at");
   syncCollectibles();
   syncObjectCollision(); // the act decides which objects are there
@@ -1977,7 +1990,7 @@ function leaveRom(): void {
   applyProfile();
   viewer.setMarioPosition(null);
   hud.setMarioAvailable(false);
-  hud.setMarioLabel("Jump to Mario");
+  hud.setMarioLabel("Go to Mario");
   syncCollectibles();
   syncRomPanel();
 }

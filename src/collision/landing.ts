@@ -3,8 +3,8 @@
 // so floors that aren't where they look, and ceilings that reach further than
 // they look, count the way they do in the game.
 //
-// What it can't know: enemies, other moving things, and hazards a hack adds
-// with code of its own.
+// What it can't know: moving things, and hazards a hack adds with code of its
+// own. Enemies are looked for apart from this (objects/enemies.ts).
 
 import type { Vec3 } from "../net/protocol";
 import { SURFACE_CAMERA_BOUNDARY, SURFACE_FLAG_DYNAMIC, SURFACE_INTANGIBLE } from "./constants";
@@ -20,6 +20,8 @@ export interface Landing {
   reasons: string[];
   /** Fine, but worth knowing. */
   note: string;
+  /** What could hurt him nearby: worth a warning, not a question. */
+  alert?: string;
 }
 
 /** World units (mario.c). */

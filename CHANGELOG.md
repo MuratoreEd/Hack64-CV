@@ -4,6 +4,33 @@ Versions follow [semver](https://semver.org/). The version lives in
 `src/version.ts`; `src/version.test.ts` fails if this file, `package.json` or
 `bridge/package.json` disagree with it.
 
+## 1.8.0 — 2026-12-23
+
+### Added
+
+- **Enemies nearby are pointed out** when you drag Mario into the level: a
+  small warning, like "Snufit and Kuromame nearby", while you hold him and once
+  more when he's there. It goes by where they are at that moment and how far
+  each can reach, not by walls in between. Enemies a hack made itself count if
+  the game treats touching them as harmful, but aren't named.
+- **Screenshots at a key press.** In screenshot mode (**H**), **P** saves a 16:9
+  picture of the view, named after the level and the time. A frame shows for a
+  moment what it takes in. Under **Settings** you choose the folder (your
+  Pictures at first) and the size: 1080p, 1440p or 4K, whatever the size of the
+  window. Opened from source instead of the exe, it downloads the picture.
+
+### Changed
+
+- **A tidier sidebar.** The **Level** tab has where the level comes from, its
+  invisible walls, how it is shown, and its stars and items, in sections that
+  fold away. The **Settings** tab has everything you set once: screenshots, wall
+  colors, 2D or 3D leaky edges, the grid, the update check, and also the list
+  of controls and the details of the collision engine.
+  - **Live game**, **Textured** and **Collision** are one switch now. Floors,
+    walls and ceilings can be hidden in the collision view, where they show.
+  - Clicking an invisible wall opens a card beside the sidebar.
+  - The fly speed, wall colors and grid are remembered.
+
 ## 1.7.1 — 2026-12-22
 
 ### Fixed

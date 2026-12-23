@@ -101,6 +101,11 @@ export function showExisting(port: number): boolean {
   return true;
 }
 
+/** The window shown for this port; 0 = none. */
+export function windowOf(port: number): number {
+  return Number(FindWindowW(className(port), null));
+}
+
 /** Let the window process put its window in front of everything: only the
  * program that was just double-clicked may, and it can pass that on. */
 export function allowForeground(): void {

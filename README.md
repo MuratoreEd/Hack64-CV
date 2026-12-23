@@ -30,12 +30,15 @@ every wall reproduces on its own and gets drawn exactly where the game would sto
   ROM or your save file).
 - **Put Mario anywhere** — drag the little Mario in the corner into the level and he's there
   in the running game. Where he'd land is checked as you drag: lava, quicksand, death planes,
-  slopes and spots he doesn't fit ask first. **Put him back** undoes it.
+  slopes and spots he doesn't fit ask first, and enemies nearby are pointed out. **Put him
+  back** undoes it.
 - **Textured level view** — the game's real geometry, parsed straight from its display
   lists and textures in RAM, with faithful vertex lighting.
 - **Skybox** — the loaded sky panorama, reconstructed from RAM.
 - **Fog** — the level's own fog color and range, parsed from its display lists
   (toggleable, off by default).
+- **Screenshots** — **H** hides every panel, **P** then saves a clean 16:9 picture (1080p to
+  4K) to a folder of your choice.
 - **Free-fly camera** with an adjustable speed, per-cause color pickers, and toggles
   for every layer.
 
@@ -62,7 +65,7 @@ tool is running. Its settings and the log of the last run (`log.txt`) are kept i
 **Updates:** from 1.5.0 on, the viewer tells you when there is a newer release,
 and its **Update** button installs it and restarts the tool. The version you had
 is kept next to it as `Hack64CV-previous.exe`; delete it whenever you like, or
-run it to go back. Untick **Check for updates** at the bottom of the panel to
+run it to go back. Untick **Check for updates** under **Settings** to
 turn this off.
 
 > **Windows SmartScreen:** the exe is unsigned, so the first launch may show
@@ -167,8 +170,8 @@ geometry rather than hardcoded, so boundary-extended hacks work correctly.
 recognises FramePerfection's *SM64CollisionPatcher* ("Frame's patch") by reading
 the patcher's own code edits back out of RAM, and then runs the patched wall
 routine (one-sided walls, rounded wall ends, no double pushes) and wall
-threshold instead of vanilla's. The HUD says what it detected and how sure it
-is — e.g. "read from the ROM's code" versus "assumed from the patch".
+threshold instead of vanilla's. The sidebar says what it detected, and under
+**Settings** how sure it is — e.g. "read from the ROM's code" versus "assumed from the patch".
 
 ## Development
 

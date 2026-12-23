@@ -401,8 +401,7 @@ export class Viewer {
   setKindVisible(kind: SurfaceKind, visible: boolean): void {
     this.kindVisible[kind] = visible;
     this.staticView?.setKindVisible(kind, visible);
-    this.dynamicView?.setKindVisible(kind, visible);
-    this.needsRender = true;
+    this.applyViewMode();
   }
 
   // --- Textured level model ---
@@ -637,6 +636,11 @@ export class Viewer {
     if (this.staticView) this.staticView.group.visible = !textured;
     // The live view has the objects themselves.
     if (this.dynamicView) this.dynamicView.group.visible = this.objectsVisible && !game;
+    // Which kinds to show is a choice for the collision view, and only
+    // offered there: elsewhere objects are whole.
+    for (const k of Object.keys(this.kindVisible) as SurfaceKind[]) {
+      this.dynamicView?.setKindVisible(k, textured || this.kindVisible[k]);
+    }
     this.needsRender = true;
   }
 
@@ -1307,12 +1311,59 @@ export class Viewer {
       const near = this.camera.position.distanceTo(this.marioMarker.position) * this.modelScale;
       this.marioMarker.layers.set(this.showsGame && near < BADGE_FROM ? 1 : 0);
     }
+    const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
+    this.draw(w, h);
+  }
+
+  private draw(w: number, h: number): void {
     this.renderXrayDepth();
     this.renderer.render(this.scene, this.camera);
-    if (this.following && this.showsGame) {
-      const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
-      this.gameView.renderOverlay(this.renderer, w, h);
+    if (this.following && this.showsGame) this.gameView.renderOverlay(this.renderer, w, h);
+  }
+
+  // --- Screenshots ---
+
+  /** How much of the view a picture of this shape takes in, in CSS pixels
+   * around the middle. null: through the game's camera in a narrow window,
+   * where the picture shows more to the sides than the window does. */
+  shotArea(aspect: number): { width: number; height: number } | null {
+    const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
+    if (this.following && this.showsGame && w / h < aspect) return null;
+    return { width: Math.min(w, h * aspect), height: Math.min(h, w / aspect) };
+  }
+
+  /** The view as it is now (its middle, see shotArea), drawn anew at this
+   * many pixels. */
+  capture(width: number, height: number): HTMLCanvasElement {
+    const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
+    const { fov, aspect } = this.camera;
+    const ratio = this.renderer.getPixelRatio();
+    const picture = document.createElement("canvas");
+    picture.width = width;
+    picture.height = height;
+    try {
+      this.camera.aspect = width / height;
+      if (this.following && this.showsGame) this.followGame();
+      else if (aspect < this.camera.aspect) {
+        // A narrow window: keep its width, and less above and below.
+        const half = Math.tan(THREE.MathUtils.degToRad(fov / 2)) * (aspect / this.camera.aspect);
+        this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(half));
+      }
+      this.camera.updateProjectionMatrix();
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(width, height, false);
+      this.draw(width, height);
+      // Before the browser gets to clear the canvas it was drawn on.
+      picture.getContext("2d")!.drawImage(this.renderer.domElement, 0, 0);
+    } finally {
+      this.camera.fov = fov;
+      this.camera.aspect = aspect;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setPixelRatio(ratio);
+      this.renderer.setSize(w, h);
+      this.draw(w, h);
     }
+    return picture;
   }
 
   /** Render the level's depth alone into xrayTarget, for the badges to test

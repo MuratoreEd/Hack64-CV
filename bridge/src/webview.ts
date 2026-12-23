@@ -61,7 +61,7 @@ const P = {
 const PTR = koffi.sizeof("void *");
 
 /** Call method number `slot` of a COM object. */
-function com(object: Ptr, slot: number, type: koffi.IKoffiCType, ...args: unknown[]): number {
+export function com(object: Ptr, slot: number, type: koffi.IKoffiCType, ...args: unknown[]): number {
   const table = koffi.decode(object, "void *");
   return koffi.call(koffi.decode(table, slot * PTR, "void *"), type, object, ...args) as number;
 }

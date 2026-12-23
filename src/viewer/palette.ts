@@ -18,9 +18,9 @@ export const ANOMALY_KIND_COLOR: Record<InvisibleWallKind, number> = {
 
 /** Human-readable labels for the legend/inspector. */
 export const ANOMALY_KIND_LABEL: Record<InvisibleWallKind, string> = {
-  "exposed-ceiling": "exposed ceiling",
-  "out-of-bounds": "out of bounds",
-  "leaky-wall": "leaky wall edge",
+  "exposed-ceiling": "Exposed ceiling",
+  "out-of-bounds": "Out of bounds",
+  "leaky-wall": "Leaky wall edge",
 };
 
 /** Order the anomaly kinds appear in the legend. */
