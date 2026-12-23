@@ -34,12 +34,13 @@ every wall reproduces on its own and gets drawn exactly where the game would sto
   slopes and spots he doesn't fit ask first, and enemies nearby are pointed out. **Put him
   back** undoes it.
 - **Textured level view** — the game's real geometry, parsed straight from its display
-  lists and textures in RAM, with faithful vertex lighting.
+  lists and textures in RAM, with faithful vertex lighting. For a ROM opened without the
+  emulator it includes the objects, as the level places them (**Objects** takes them out).
 - **Skybox** — the loaded sky panorama, reconstructed from RAM.
 - **Fog** — the level's own fog color and range, parsed from its display lists
   (toggleable, off by default).
-- **Screenshots** — **H** hides every panel, **P** then saves a clean 16:9 picture (1080p to
-  4K) to a folder of your choice.
+- **Screenshots** — **P** saves a clean 16:9 picture (1080p to 4K), without the panels, to a
+  folder of your choice. **U** hides the panels to line one up.
 - **Free-fly camera** with an adjustable speed, per-cause color pickers, and toggles
   for every layer.
 

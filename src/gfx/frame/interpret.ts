@@ -153,6 +153,9 @@ export class FrameInterpreter {
     // init_rdp / init_rsp: one cycle, filtered, lit, culled, depth on.
     this.modeH = 0x2000;
     this.geo = GEO.lighting | GEO.shade | GEO.zbuffer | GEO.cullBack;
+    // A see-through model's opacity is set by code, in a list that isn't
+    // there: solid, not whatever the last list left behind.
+    this.env.fill(255);
     this.dirty();
   }
 

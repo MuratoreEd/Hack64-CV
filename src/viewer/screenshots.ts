@@ -1,7 +1,8 @@
-// Screenshot mode: everything but the 3D view hidden, for clean pictures of a
-// stage. H toggles it, Esc leaves it, and P saves a 16:9 picture: into the
+// Pictures of the stage. P saves a 16:9 one, of the 3D view alone: into the
 // folder chosen in the settings when the exe is behind the page
-// (bridge/src/screenshots.ts), as a download otherwise.
+// (bridge/src/screenshots.ts), as a download otherwise. Screenshot mode hides
+// everything else, to see what will be in it: U toggles it, Esc leaves it. (Not
+// a key near G, which would take the view away to the game's camera.)
 
 import type { Viewer } from "./viewer";
 import { UPDATE_HEADER } from "../net/update";
@@ -92,7 +93,7 @@ export function createScreenshots(
     container.classList.toggle("screenshot-mode", want);
     hush();
     if (!want) return;
-    say("P saves a 16:9 screenshot. H or Esc brings the panels back.", 2500);
+    say("P saves a 16:9 screenshot. U or Esc brings the panels back.", 2500);
     showFrame(2500);
   };
 
@@ -139,10 +140,9 @@ export function createScreenshots(
 
   window.addEventListener("keydown", (e) => {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || isTyping(e)) return;
-    if (e.code === "KeyH") setMode(!on());
-    else if (!on()) return;
-    else if (e.code === "Escape") setMode(false);
+    if (e.code === "KeyU") setMode(!on());
     else if (e.code === "KeyP") void take();
+    else if (e.code === "Escape" && on()) setMode(false);
   });
 
   // --- Settings ---
@@ -163,8 +163,8 @@ export function createScreenshots(
     show(buttons, f !== null);
     where.textContent =
       f === null
-        ? "In screenshot mode (H), P downloads a 16:9 picture of the view."
-        : "In screenshot mode (H), P saves a 16:9 picture of the view to:";
+        ? "P downloads a 16:9 picture of the view, without the panels."
+        : "P saves a 16:9 picture of the view, without the panels, to:";
   };
   const then = async (what: string): Promise<void> => {
     const s = await ask(what);

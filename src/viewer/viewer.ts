@@ -97,6 +97,7 @@ export class Viewer {
    * when set. */
   private objectSurfaces: Surface[] | null = null;
   private objectsVisible = true;
+  private modelObjectsVisible = true;
   // Per-kind visibility is the viewer's state, not a mesh's: freshly built
   // meshes inherit it (they used to come back all-visible on every pool
   // refresh while the HUD checkbox still said hidden).
@@ -353,8 +354,15 @@ export class Viewer {
     this.applyViewMode();
   }
 
+  /** The textured level's own objects, which only a ROM's has. */
+  setModelObjectsVisible(visible: boolean): void {
+    this.modelObjectsVisible = visible;
+    this.levelView?.setObjectsVisible(visible);
+    this.applyViewMode();
+  }
+
   /** Object collision on or off — in the textured view too, where it is the
-   * only sign of the solid objects (the textured view draws no objects). */
+   * only sign of the solid objects while their models aren't drawn. */
   setObjectsVisible(visible: boolean): void {
     this.objectsVisible = visible;
     this.applyViewMode();
@@ -430,7 +438,7 @@ export class Viewer {
       this.skyboxGroup = null;
     }
     if (model) {
-      this.levelView = new LevelView(this.renderer, model.source);
+      this.levelView = new LevelView(this.renderer, model.source, this.modelObjectsVisible);
       this.scene.add(this.levelView.group);
       this.updateModelTransform();
       if (model.skybox) {
@@ -634,8 +642,9 @@ export class Viewer {
     if (this.levelView) this.levelView.group.visible = textured && !game;
     this.gameView.setUnseenVisible(!this.following);
     if (this.staticView) this.staticView.group.visible = !textured;
-    // The live view has the objects themselves.
-    if (this.dynamicView) this.dynamicView.group.visible = this.objectsVisible && !game;
+    // Their collision would cover the objects themselves.
+    const models = game || (textured && this.modelObjectsVisible && this.levelView?.hasObjects === true);
+    if (this.dynamicView) this.dynamicView.group.visible = this.objectsVisible && !models;
     // Which kinds to show is a choice for the collision view, and only
     // offered there: elsewhere objects are whole.
     for (const k of Object.keys(this.kindVisible) as SurfaceKind[]) {

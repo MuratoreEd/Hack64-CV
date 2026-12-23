@@ -985,6 +985,13 @@ function liveSolidObjects(): SolidObjects | null {
   return { inputs, names, unreadable, ram };
 }
 
+/** find_floor in the area on screen, world units; null: no floor. */
+function romFloor(x: number, y: number, z: number): number | null {
+  const s = worldScale;
+  const hit = partition?.findFloor(worldToCollision(x, s), worldToCollision(y, s), worldToCollision(z, s));
+  return hit?.surface ? hit.height * s : null;
+}
+
 /** The ROM's solid objects in the area and act on screen, where the level
  * places them (dropped to the floor below when their behaviour says so). */
 function romSolidObjects(): SolidObjects | null {
@@ -997,13 +1004,7 @@ function romSolidObjects(): SolidObjects | null {
     let y = o.pos.y;
     if (o.dropToFloor && partition) {
       // DROP_TO_FLOOR: find_floor_height(x, y + 200, z); none = FLOOR_LOWER_LIMIT.
-      const s = worldScale;
-      const hit = partition.findFloor(
-        worldToCollision(o.pos.x, s),
-        worldToCollision(o.pos.y + 200, s),
-        worldToCollision(o.pos.z, s),
-      );
-      y = hit.surface ? hit.height * s : -11000;
+      y = romFloor(o.pos.x, o.pos.y + 200, o.pos.z) ?? -11000;
     }
     inputs.push({
       owner: o.owner,
@@ -1580,6 +1581,7 @@ const client = new LiveClient(bridgeUrl, {
     hud.setLevelTextures(model);
     hud.setSkyboxAvailable(model?.skybox != null);
     hud.setFogAvailable(model?.fog != null);
+    hud.setModelObjects(model?.source.objects?.count ?? 0);
     debug.levelModel = model;
   },
   onRom: (offset, length, bytes) => {
@@ -1783,7 +1785,7 @@ function showRomStage(level: number, area: number | null, act: number): void {
     romModelFor = modelFor;
     let model: ReturnType<typeof buildRomAreaModel> = null;
     try {
-      model = buildRomAreaModel(info, load, actNow);
+      model = buildRomAreaModel(info, load, actNow, romFloor);
     } catch (err) {
       console.warn("ROM level model failed:", err);
       load.warnings.push(`textured view: ${(err as Error).message}`);
@@ -1793,6 +1795,7 @@ function showRomStage(level: number, area: number | null, act: number): void {
     hud.setLevelTextures(model);
     hud.setSkyboxAvailable(model?.skybox != null);
     hud.setFogAvailable(model?.fog != null);
+    hud.setModelObjects(model?.source.objects?.count ?? 0);
     debug.levelModel = model;
   }
 
@@ -1962,6 +1965,7 @@ function leaveRom(): void {
   hud.setLevelTextures(null);
   hud.setSkyboxAvailable(false);
   hud.setFogAvailable(false);
+  hud.setModelObjects(0);
   levelKey = "";
   lastObjects = null;
   lastState = null;

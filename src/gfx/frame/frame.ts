@@ -78,6 +78,8 @@ export function interpretFrame(ram: Ram, vertices?: FrameVertices): FrameScene |
  * level puts it, or a part of an object with its whole matrix to the eye. */
 export interface StillPiece extends AreaDisplayList {
   eye?: Mat4;
+  /** Part of an object, not of the level (see FrameDraw.object). */
+  object?: boolean;
 }
 
 /** Interpret lists the game isn't drawing right now, each as if it had been
@@ -96,7 +98,9 @@ export function interpretStill(
       if (p.layer !== layer) continue;
       const mode = LAYER_RENDER_MODE[layer] ?? LAYER_RENDER_MODE[1];
       run.assumeWorld(mode, p.eye ?? (p.place ? multiply(p.place, camera) : camera));
+      const from = run.scene.draws.length;
       run.run(p.addr, run.addressOf(p.addr));
+      if (p.object) for (let i = from; i < run.scene.draws.length; i++) run.scene.draws[i].object = true;
     }
   }
   return run.scene;
@@ -161,7 +165,8 @@ export class UnseenFinder {
 
 /** A level with no game to draw it: every list where the level puts it. */
 export function interpretLevel(source: LevelSource): FrameScene {
-  const scene = interpretStill(source.ram, source.segs, source.pieces, STILL_CAMERA);
+  const pieces = source.objects ? [...source.pieces, ...source.objects.pieces] : source.pieces;
+  const scene = interpretStill(source.ram, source.segs, pieces, STILL_CAMERA);
   // guPerspective's depth terms; only fog uses them.
   const near = source.perspective?.near ?? 100;
   const far = source.perspective?.far ?? 12800;
@@ -176,4 +181,4 @@ export function interpretLevel(source: LevelSource): FrameScene {
 
 /** The game lights things from beside its camera, so a still needs one:
  * looking a little down and a little sideways. */
-const STILL_CAMERA = rotateXyz([0, 0, 0], [0x0c00, 0x0800, 0]);
+export const STILL_CAMERA = rotateXyz([0, 0, 0], [0x0c00, 0x0800, 0]);

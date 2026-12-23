@@ -325,17 +325,33 @@ export class LevelView {
   readonly group = new THREE.Group();
   readonly assets: FrameAssets;
   private readonly mesh = new FrameMesh(-1);
+  private readonly buffers = new FrameBuffers();
+  private readonly draws: readonly FrameDraw[];
+  /** Whether it brought objects of its own. */
+  readonly hasObjects: boolean;
 
-  constructor(renderer: THREE.WebGLRenderer, source: LevelSource) {
+  constructor(renderer: THREE.WebGLRenderer, private readonly source: LevelSource, objects: boolean) {
     this.assets = new FrameAssets(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
     const scene = interpretLevel(source);
     const p = scene.projection!;
     this.assets.uniforms.uFogDepth.value.set(p[10], p[14], p[11], 0);
-    const buffers = new FrameBuffers();
-    buffers.update(scene.vertices);
-    this.mesh.set(buffers, true, scene.draws, (d) =>
-      this.assets.material(source.ram, d.material, false, false));
+    this.draws = scene.draws;
+    this.hasObjects = scene.draws.some((d) => d.object);
+    this.buffers.update(scene.vertices);
+    this.show(true, objects);
     this.group.add(this.mesh.mesh);
+  }
+
+  /** The level with its objects, or bare. One mesh either way: water has to
+   * be drawn after what is under it. */
+  setObjectsVisible(visible: boolean): void {
+    this.show(false, visible);
+  }
+
+  private show(fresh: boolean, objects: boolean): void {
+    const draws = objects ? this.draws : this.draws.filter((d) => !d.object);
+    this.mesh.set(this.buffers, fresh, draws, (d) =>
+      this.assets.material(this.source.ram, d.material, false, false));
   }
 
   dispose(): void {
