@@ -1,5 +1,5 @@
-# Draws the app's icons: a block with a see-through wall standing on it.
-#   assets\icon.ico      Hack64CV.exe
+# Draws the app's icons: an eye with a wireframe cube in it.
+#   assets\icon.ico      Scry64.exe
 #   assets\icon-dev.ico  the everyday build, so the two can be told apart
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\makeIcon.ps1
@@ -20,9 +20,6 @@ function New-Picture([int]$size, [string]$wall) {
   $g.SmoothingMode = 'AntiAlias'
   $g.PixelOffsetMode = 'HighQuality'
   $s = $size / 64.0
-  $poly = { param([double[]]$xy) ,(@(for ($i = 0; $i -lt $xy.Count; $i += 2) {
-    New-Object Drawing.PointF ([single]($xy[$i] * $s)), ([single]($xy[$i + 1] * $s)) })) }
-  $fill = { param($color, $xy) $br = New-Object Drawing.SolidBrush $color; $g.FillPolygon($br, [Drawing.PointF[]](& $poly $xy)); $br.Dispose() }
 
   # Plate.
   $r = 13 * $s; $m = 1 * $s; $w = $size - 2 * $m
@@ -35,17 +32,34 @@ function New-Picture([int]$size, [string]$wall) {
   $bg = New-Object Drawing.SolidBrush (Get-Color '#1b2030')
   $g.FillPath($bg, $path)
 
-  # Block: top, left, right.
-  & $fill (Get-Color '#6fb0ff') @(32,29, 55,40.5, 32,52, 9,40.5)
-  & $fill (Get-Color '#2f6fd6') @(9,40.5, 32,52, 32,59, 9,47.5)
-  & $fill (Get-Color '#23539f') @(55,40.5, 32,52, 32,59, 55,47.5)
+  # Eye: see-through, like the walls the app shows.
+  $eye = New-Object Drawing.Drawing2D.GraphicsPath
+  $pt = { param($x, $y) New-Object Drawing.PointF ([single]($x * $s)), ([single]($y * $s)) }
+  $eye.AddBezier((& $pt 6 32), (& $pt 17 12), (& $pt 47 12), (& $pt 58 32))
+  $eye.AddBezier((& $pt 58 32), (& $pt 47 52), (& $pt 17 52), (& $pt 6 32))
+  $eye.CloseFigure()
+  $br = New-Object Drawing.SolidBrush (Get-Color $wall 70)
+  $g.FillPath($br, $eye)
 
-  # Wall, along the block's middle.
-  $quad = @(20.5,46.2, 43.5,34.8, 43.5,7, 20.5,18.4)
-  & $fill (Get-Color $wall 165) $quad
-  $pen = New-Object Drawing.Pen (Get-Color $wall), ([single][Math]::Max(1.2, 2.6 * $s))
+  # Iris, with the cube where there is room for it.
+  $circle = { param($color, $rx, $ry) $c = New-Object Drawing.SolidBrush $color
+    $g.FillEllipse($c, [single]((32 - $rx) * $s), [single]((32 - $ry) * $s), [single](2 * $rx * $s), [single](2 * $ry * $s)); $c.Dispose() }
+  & $circle (Get-Color '#2f6fd6') 13 13
+  if ($size -ge 40) {
+    $line = New-Object Drawing.Pen (Get-Color '#cfe4ff'), ([single][Math]::Max(1.2, 1.9 * $s))
+    $line.LineJoin = 'Round'; $line.StartCap = 'Round'; $line.EndCap = 'Round'
+    # A cube from its corner: outline, and the three edges that meet in front.
+    $g.DrawPolygon($line, [Drawing.PointF[]]@(
+      (& $pt 32 22.6), (& $pt 40.2 27.3), (& $pt 40.2 36.7), (& $pt 32 41.4), (& $pt 23.8 36.7), (& $pt 23.8 27.3)))
+    $g.DrawLine($line, (& $pt 32 32), (& $pt 32 41.4))
+    $g.DrawLine($line, (& $pt 32 32), (& $pt 40.2 27.3))
+    $g.DrawLine($line, (& $pt 32 32), (& $pt 23.8 27.3))
+  } else {
+    & $circle (Get-Color '#cfe4ff') 5 5
+  }
+  $pen = New-Object Drawing.Pen (Get-Color $wall), ([single][Math]::Max(1.6, 3.4 * $s))
   $pen.LineJoin = 'Round'
-  $g.DrawPolygon($pen, [Drawing.PointF[]](& $poly $quad))
+  $g.DrawPath($pen, $eye)
   $g.Dispose()
   return $b
 }

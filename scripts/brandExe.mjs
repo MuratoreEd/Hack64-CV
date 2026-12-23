@@ -80,7 +80,7 @@ export function setIdentity(exe, { icon, name, version, file }) {
   }
   put(RT_GROUP_ICON, 1, group);
   put(RT_VERSION, 1, versionInfo(version, {
-    CompanyName: "Hack64",
+    CompanyName: "Scry",
     FileDescription: name,
     FileVersion: version,
     InternalName: name,

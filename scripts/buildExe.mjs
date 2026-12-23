@@ -3,7 +3,8 @@
 //   + koffi's prebuilt native module, packed into one exe with @yao-pkg/pkg.
 //
 //   npm run build:exe      ->  dist-exe/InvisibleWallViewer.exe  (everyday, with dev tools)
-//   npm run build:release  ->  dist-exe/Hack64CV.exe             (public release)
+//   npm run build:release  ->  dist-exe/Scry64.exe               (public release)
+//                              and dist-exe/Hack64CV.exe, the same file
 //
 // --release rebuilds dist/ itself with IWV_RELEASE=1, which drops the
 // development tools (see __DEV_TOOLS__ in vite.config.ts), and names the exe
@@ -35,7 +36,7 @@ const release = process.argv.includes("--release");
 const outExe = path.join(
   root,
   "dist-exe",
-  release ? "Hack64CV.exe" : "InvisibleWallViewer.exe",
+  release ? "Scry64.exe" : "InvisibleWallViewer.exe",
 );
 const TARGET = "node24-win-x64";
 // Never a literal: src/version.ts is the single source (see it for why).
@@ -119,7 +120,7 @@ const base = path.join(root, "build-exe", "node.exe");
 fs.copyFileSync(await pkgFetch.need({ nodeRange, platform, arch }), base);
 setIdentity(base, {
   icon: path.join(root, "assets", release ? "icon.ico" : "icon-dev.ico"),
-  name: release ? "Hack64 CV" : "Dev64CV",
+  name: release ? "Scry" : "Scry Dev",
   version,
   file: path.basename(outExe),
 });
@@ -132,6 +133,8 @@ execSync(`npx pkg . --target ${TARGET} --output "${outExe}"`, {
   env: { ...process.env, PKG_NODE_PATH: base },
 });
 setWindowed(outExe);
+// What copies up to 1.8.0 look for in a release (bridge/src/update.ts).
+if (release) fs.copyFileSync(outExe, path.join(root, "dist-exe", "Hack64CV.exe"));
 
 step("done");
 const mb = (fs.statSync(outExe).size / 1024 / 1024).toFixed(1);

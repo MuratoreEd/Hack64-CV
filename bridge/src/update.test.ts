@@ -13,6 +13,7 @@ import {
   isNewer,
   parseRelease,
   selfCheck,
+  selfCheckLine,
   serveUpdate,
   swap,
   type Release,
@@ -50,7 +51,7 @@ const release = (over: object = {}, asset: object = {}): object => ({
   ],
   ...over,
 });
-const source = () => ({ api: `${base}/latest`, downloads: `${base}/dl/`, asset: "Hack64CV.exe" });
+const source = () => ({ api: `${base}/latest`, downloads: [`${base}/dl/`], assets: ["Scry64.exe", "Hack64CV.exe"] });
 
 beforeEach(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "hack64cv-update-"));
@@ -128,8 +129,20 @@ describe("parseRelease", () => {
     for (const b of bad) expect(parseRelease(b, source())).toBeNull();
   });
   it("only ever takes files from this project's releases, over https", () => {
-    expect(GITHUB.api).toMatch(/^https:\/\/api\.github\.com\/repos\/MuratoreEd\/Hack64-CV\//);
-    expect(GITHUB.downloads).toBe("https://github.com/MuratoreEd/Hack64-CV/releases/download/");
+    expect(GITHUB.api).toBe("https://api.github.com/repositories/1304610080/releases/latest");
+    for (const from of GITHUB.downloads) {
+      expect(from).toMatch(/^https:\/\/github\.com\/MuratoreEd\/(Scry64|Hack64-CV)\/releases\/download\/$/);
+    }
+  });
+  it("takes the file under the new name or the old", () => {
+    const { assets } = release() as { assets: { name: string; browser_download_url: string }[] };
+    const renamed = { ...assets[0], name: "Scry64.exe", browser_download_url: `${base}/dl/v1.6.0/Scry64.exe` };
+    expect(parseRelease(release({ assets: [assets[0], renamed] }), source())?.url).toMatch(/Scry64\.exe$/);
+    expect(parseRelease(release({ assets: [renamed] }), source())?.url).toMatch(/Scry64\.exe$/);
+    expect(parseRelease(release(), source())?.url).toMatch(/Hack64CV\.exe$/);
+  });
+  it("still answers the way copies named Hack64 CV expect", () => {
+    expect(selfCheckLine("1.9.0")).toBe("hack64cv 1.9.0 ok");
   });
 });
 

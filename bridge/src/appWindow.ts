@@ -89,6 +89,7 @@ const BACKGROUND = 0x17110f;
 /** What the window process ends with when it can't show the page. */
 export const NO_WEBVIEW = 3;
 
+/** The app's old name, so that a copy from then is found too. */
 const className = (port: number): string => `Hack64CV-${port}`;
 
 /** Bring the window of the copy already running on this port to the front.

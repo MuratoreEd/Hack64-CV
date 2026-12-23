@@ -4,6 +4,15 @@ Versions follow [semver](https://semver.org/). The version lives in
 `src/version.ts`; `src/version.test.ts` fails if this file, `package.json` or
 `bridge/package.json` disagree with it.
 
+## 1.9.0 — 2026-12-23
+
+### Changed
+
+- **Hack64 CV is now called Scry**, after the word for seeing what is hidden,
+  and has a new icon. The download is `Scry64.exe`.
+  - If you have 1.5.0 or newer, **Update** works as always. Your exe keeps its
+    file name, so pins and shortcuts go on working, and your settings stay.
+
 ## 1.8.0 — 2026-12-23
 
 ### Added

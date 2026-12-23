@@ -46,10 +46,17 @@ const OWNER_ARG = "--owner=";
 /** This process is the folder picker of another one, starting at this folder. */
 const PICK_ARG = "--pick-folder=";
 
-const APP_NAME = __DEV_TOOLS__ ? "Dev64CV" : "Hack64 CV";
+const APP_NAME = __DEV_TOOLS__ ? "Scry Dev" : "Scry";
+/** A folder's name in `parent`: what it was called before the app was named
+ * Scry, if that is there, so nobody's settings or pictures are left behind. */
+const folderIn = (parent: string, name: string, before: string): string => {
+  const old = path.join(parent, before);
+  return fs.existsSync(old) ? old : path.join(parent, name);
+};
 /** The window's place, the page's settings and the log of the last run. */
-const dataDir = path.join(
+const dataDir = folderIn(
   process.env.LOCALAPPDATA ?? os.tmpdir(),
+  APP_NAME,
   __DEV_TOOLS__ ? "Dev64CV" : "Hack64CV",
 );
 const HEALTH_BODY = `sm64-iwv ${VERSION}`;
@@ -292,7 +299,7 @@ async function main(): Promise<void> {
     const stopBridge = startBridgeSession(wss);
     shots = new Screenshots({
       settingsFile: path.join(dataDir, "settings.json"),
-      defaultFolder: path.join(picturesFolder() ?? path.join(os.homedir(), "Pictures"), APP_NAME),
+      defaultFolder: folderIn(picturesFolder() ?? path.join(os.homedir(), "Pictures"), APP_NAME, __DEV_TOOLS__ ? "Dev64CV" : "Hack64 CV"),
       pick: (current) => askForFolder(current, port),
       open: openFolder,
     });
