@@ -1,5 +1,6 @@
 // Minimal Win32 process-memory access via koffi FFI (no native build step).
-// Exposes: find the Project64 PID, open it, read memory, and enumerate regions.
+// Exposes: find the Project64 PID, open it, read memory, enumerate regions, and
+// (for gameWalls.ts alone) write.
 
 import koffi from "koffi";
 
@@ -11,6 +12,9 @@ const OpenProcess = kernel32.func(
 const CloseHandle = kernel32.func("bool CloseHandle(uint64 hObject)");
 const ReadProcessMemory = kernel32.func(
   "bool ReadProcessMemory(uint64 hProcess, uint64 lpBaseAddress, void *lpBuffer, size_t nSize, void *lpNumberOfBytesRead)",
+);
+const WriteProcessMemory = kernel32.func(
+  "bool WriteProcessMemory(uint64 hProcess, uint64 lpBaseAddress, const void *lpBuffer, size_t nSize, void *lpNumberOfBytesWritten)",
 );
 const VirtualQueryEx = kernel32.func(
   "size_t VirtualQueryEx(uint64 hProcess, uint64 lpAddress, void *lpBuffer, size_t dwLength)",
@@ -30,6 +34,8 @@ const MAX_PATH = 260;
 
 const PROCESS_QUERY_INFORMATION = 0x0400;
 const PROCESS_VM_READ = 0x0010;
+const PROCESS_VM_OPERATION = 0x0008;
+const PROCESS_VM_WRITE = 0x0020;
 const MEM_COMMIT = 0x1000;
 
 export interface MemoryRegion {
@@ -60,13 +66,18 @@ export class ProcessMemory {
   /** Read `len` bytes at absolute process address `addr`. Throws on failure. */
   read(addr: bigint, len: number): Buffer {
     const buf = Buffer.alloc(len);
-    const ok = ReadProcessMemory(this.handle, addr, buf, len, null);
+    this.readInto(addr, buf);
+    return buf;
+  }
+
+  /** Fill `buf` from absolute process address `addr`. Throws on failure. */
+  readInto(addr: bigint, buf: Buffer): void {
+    const ok = ReadProcessMemory(this.handle, addr, buf, buf.length, null);
     if (!ok) {
       throw new Error(
-        `ReadProcessMemory failed at 0x${addr.toString(16)} (${len} bytes)`,
+        `ReadProcessMemory failed at 0x${addr.toString(16)} (${buf.length} bytes)`,
       );
     }
-    return buf;
   }
 
   /** Iterate committed memory regions of the process. */
@@ -98,6 +109,55 @@ export class ProcessMemory {
   close(): void {
     CloseHandle(this.handle);
   }
+}
+
+/** Writing to a process: a handle of its own, so that everything else here
+ * can only read, and nothing can write until someone asks for this. */
+export class ProcessWriter {
+  private handle: bigint;
+
+  constructor(pid: number) {
+    this.handle = BigInt(OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_WRITE, false, pid));
+    if (this.handle === 0n) throw new Error("Windows doesn't let this program write to Project64");
+  }
+
+  write(addr: bigint, buf: Buffer): void {
+    if (!WriteProcessMemory(this.handle, addr, buf, buf.length, null)) {
+      throw new Error(`WriteProcessMemory failed at 0x${addr.toString(16)} (${buf.length} bytes)`);
+    }
+  }
+
+  close(): void {
+    CloseHandle(this.handle);
+  }
+}
+
+const winmm = koffi.load("winmm.dll");
+const timeBeginPeriod = winmm.func("uint32 timeBeginPeriod(uint32 uPeriod)");
+const timeEndPeriod = winmm.func("uint32 timeEndPeriod(uint32 uPeriod)");
+let fineTimers = false;
+
+/** Windows wakes timers every ~15.6 ms unless a process asks for better; half
+ * a game frame is too coarse to catch each one. On only while someone is
+ * watching: it costs a little power. */
+export function setFineTimers(on: boolean): void {
+  if (on === fineTimers) return;
+  fineTimers = on;
+  if (on) timeBeginPeriod(1);
+  else timeEndPeriod(1);
+}
+
+const shell32 = koffi.load("shell32.dll");
+const ShellExecuteW = shell32.func(
+  "intptr_t ShellExecuteW(void *hwnd, str16 op, str16 file, str16 params, str16 dir, int show)",
+);
+
+/** Start a program as a double-click would: in a window of its own, and
+ * outliving this one. (Through child_process, pkg would have the child take
+ * its first argument for a script to run.) False = it didn't start. */
+export function startProgram(exe: string, args: string): boolean {
+  const dir = exe.slice(0, exe.lastIndexOf("\\") + 1);
+  return Number(ShellExecuteW(null, "open", exe, args, dir, 1 /* SW_SHOWNORMAL */)) > 32;
 }
 
 /** PID of the first running process whose executable name matches, or null.

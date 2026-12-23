@@ -22,6 +22,12 @@ every wall reproduces on its own and gets drawn exactly where the game would sto
 - **Invisible-wall probe** — every blocked unit-column is rendered as a glowing box
   right where the game's collision would stop you, split by cause (exposed ceiling vs.
   out-of-bounds crack). Click any wall to inspect the exact surfaces responsible.
+- **Live game view** — while connected, the game's own picture every frame (Mario, objects,
+  water, everything), placed in the world so you can fly around in it beside the invisible
+  walls, or look through the game's camera (G).
+- **Show walls in game** — Project64 itself draws the invisible walls while you play, in the
+  colors picked in the viewer. Off by default: it is the one feature that writes to the
+  game's memory (never the ROM or your save file).
 - **Textured level view** — the game's real geometry, parsed straight from its display
   lists and textures in RAM, with faithful vertex lighting.
 - **Skybox** — the loaded sky panorama, reconstructed from RAM.
@@ -43,6 +49,12 @@ That's it — no Node, no terminal. The exe waits for Project64 if it isn't up
 yet, and re-attaches by itself if you close and reopen the emulator. Launching
 the exe twice just reopens the browser tab.
 
+**Updates:** from 1.5.0 on, the viewer tells you when there is a newer release,
+and its **Update** button installs it and restarts the tool. The version you had
+is kept next to it as `Hack64CV-previous.exe`; delete it whenever you like, or
+run it to go back. Untick **Check for updates** at the bottom of the panel to
+turn this off.
+
 > **Windows SmartScreen:** the exe is unsigned, so the first launch may show
 > "Windows protected your PC". Click **More info → Run anyway**. If the default
 > port is taken, run it from a terminal with `--port=8082`.
@@ -59,9 +71,20 @@ to your own machine:
   from the browser's same-origin policy and any site you happen to have open
   could otherwise ask the bridge for a RAM dump.
 
-Nothing is ever sent off your machine — there is no telemetry, no update check
-and no outbound connection of any kind. You can re-check both properties on a
-running bridge with `npx tsx bridge/scripts/checkBridgeSecurity.ts`.
+The bridge writes to the game's memory only while "Show walls in game" is on. A page can
+ask for shapes and colors, not for an address or raw bytes: the bridge decides where they
+go, and takes them out again when the page closes.
+
+There is no telemetry, and nothing about you, your game or your ROMs is ever sent
+anywhere. The only outbound connection is the public exe's update check: when the
+viewer opens it asks GitHub for this project's newest release (GitHub sees your IP
+address and the name "Hack64CV", as with any download), and it downloads one only
+when you click **Update**. With **Check for updates** off, it makes no outbound
+connection at all; running from source, or from `build:exe`, never makes one. Only the viewer's
+own page can start an update, not another site open in your browser.
+
+You can re-check the first two properties on a running bridge with
+`npx tsx bridge/scripts/checkBridgeSecurity.ts`.
 
 ## Running from source
 
@@ -122,8 +145,9 @@ Project64 (RDRAM) --ReadProcessMemory--> Node bridge (koffi) --WebSocket--> Web 
 - **`src/gfx/`** — parses the game's Fast3D display lists, textures, and skybox out of
   an RAM snapshot for the textured view.
 - **`src/viewer/`** — the Three.js renderer and UI.
+- **`src/ingame/`** — turns the invisible walls into a few flat pieces for the game to draw.
 - **`bridge/`** — the local Node server that reads Project64's RAM and streams
-  surfaces + game state to the web app.
+  surfaces + game state to the web app; `gameWalls.ts` draws walls inside the game.
 
 The level boundary and partition geometry are **derived per level** from the loaded
 geometry rather than hardcoded, so boundary-extended hacks work correctly.
@@ -149,7 +173,16 @@ npm run build:release # package the public release (dist-exe/Hack64CV.exe)
 
 `build:exe` is the everyday build and keeps the development tools (the
 **Ground truth** capture panel and the `window.__ivw` console hook);
-`build:release` leaves them out.
+`build:release` leaves them out, and is the only one that updates itself.
+
+**Publishing a release.** Installed copies update from the newest GitHub release
+that isn't a draft or a prerelease, so it has to look like this or they will
+ignore or refuse it:
+
+- the tag is `v` plus the version in `src/version.ts` (`v1.6.0`): the exe is asked
+  for its version before it is installed, and it must be the same;
+- the file is called exactly `Hack64CV.exe` and comes from `npm run build:release`;
+- the release text is shown in the viewer as it is written, under "What's new".
 
 `npm test` is the fast suite. **`npm run corpus` is the gate for any change to
 the probe or the collision core**: it replays hand-labelled positions from real

@@ -3,8 +3,8 @@
 //
 //   1. it listens on loopback only, so nobody on the LAN can reach it;
 //   2. it refuses WebSocket handshakes from origins that aren't this machine,
-//      so a random web page open in the user's browser can't ask for
-//      {type:"rdram"} and receive the emulator's whole address space.
+//      so a random web page open in the user's browser can't connect and be
+//      sent the emulator's whole address space.
 //
 //   npx tsx scripts/checkBridgeSecurity.ts [--port=8081]
 //

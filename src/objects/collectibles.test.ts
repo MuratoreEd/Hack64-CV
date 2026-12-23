@@ -2,10 +2,14 @@ import { describe, it, expect } from "vitest";
 import {
   BHV,
   INTERACT_STAR_OR_KEY,
+  absentBoxes,
   absentStars,
+  boxColor,
+  boxContentsName,
   boxStarId,
   classifyStar,
   findCollectibles,
+  placedBoxes,
   placedStars,
   segmentedBehavior,
   starIndex,
@@ -210,7 +214,7 @@ describe("findCollectibles", () => {
         null as unknown as ObjectRecord,
       ]),
     );
-    expect(found).toEqual({ course: 15, stars: [], redCoins: [], secrets: [] });
+    expect(found).toEqual({ course: 15, stars: [], redCoins: [], secrets: [], boxes: [] });
   });
 });
 
@@ -318,6 +322,85 @@ describe("placedStars / absentStars", () => {
     ).stars;
     expect(absentStars(stars, live, 1, 1).map((s) => [s.pos.x, s.fake, s.reason])).toEqual([
       [-16600, "badId", "gone"],
+    ]);
+  });
+});
+
+describe("exclamation boxes", () => {
+  const box = (contents: number, top = 0): number => ((top << 24) | (contents << 16)) >>> 0;
+  const placedBox = (
+    area: number,
+    acts: number,
+    behParams: number,
+    pos: [number, number, number],
+  ): ScriptObject => ({
+    area,
+    acts,
+    model: 0x89,
+    pos: { x: pos[0], y: pos[1], z: pos[2] },
+    behParams,
+    behavior: BHV.exclamationBox,
+  });
+
+  it("names every vanilla contents id, and nothing past the table", () => {
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 9].map(boxContentsName)).toEqual([
+      "Wing cap", "Metal cap", "Vanish cap", "Koopa shell",
+      "1 coin", "3 coins", "10 coins", "1-up", "1-up (runs away)",
+    ]);
+    for (const star of [8, 10, 11, 12, 13, 14]) expect(boxContentsName(star)).toBe("Star");
+    for (const none of [15, 42, 99, 255]) expect(boxContentsName(none)).toBeNull();
+  });
+
+  it("colours the cap boxes and leaves the rest yellow", () => {
+    expect([0, 1, 2, 3, 8, 99].map(boxColor)).toEqual([
+      "red", "green", "blue", "yellow", "yellow", "yellow",
+    ]);
+  });
+
+  it("lists every live box, star boxes too, with its contents", () => {
+    const found = findCollectibles(
+      message([
+        obj(9, BHV.exclamationBox, [1, 2, 3], box(6)),
+        obj(4, BHV.exclamationBox, [4, 5, 6], box(0)),
+        obj(7, BHV.exclamationBox, [7, 8, 9], box(11)),
+        obj(5, BHV.exclamationBox, [0, 0, 0], box(1, 1)),
+        obj(6, BHV.redCoin, [0, 0, 0]),
+      ]),
+    );
+    expect(found.boxes).toEqual([
+      { slot: 4, pos: { x: 4, y: 5, z: 6 }, contents: 0 },
+      { slot: 5, pos: { x: 0, y: 0, z: 0 }, contents: 1, alwaysSolid: true },
+      { slot: 7, pos: { x: 7, y: 8, z: 9 }, contents: 11 },
+      { slot: 9, pos: { x: 1, y: 2, z: 3 }, contents: 6 },
+    ]);
+    // The star box is still a star.
+    expect(found.stars.map((s) => [s.starId, s.source])).toEqual([[2, "box"]]);
+    expect(found.redCoins).toHaveLength(1);
+  });
+
+  it("says why each placed box is not loaded", () => {
+    const placed = placedBoxes([
+      placedBox(1, 0x1f, box(6), [0, 0, 0]), // here, unbroken
+      placedBox(1, 0x1f, box(7), [100, 0, 0]), // here, broken
+      placedBox(1, 0x02, box(3), [200, 0, 0]), // act 2 only
+      placedBox(2, 0x1f, box(0), [300, 0, 0]), // area 2
+      // The same box placed once per act: one entry.
+      placedBox(1, 0x01, box(4), [400, 0, 0]),
+      placedBox(1, 0x04, box(4), [400, 0, 0]),
+    ]);
+    expect(placed).toHaveLength(5);
+    expect(placed.find((p) => p.contents === 4)?.acts).toBe(0x05);
+    const live = findCollectibles(
+      message([
+        obj(1, BHV.exclamationBox, [0, 0, 0], box(6)),
+        obj(2, BHV.exclamationBox, [400, 0, 0], box(4)),
+      ]),
+    ).boxes;
+    const absent = absentBoxes(placed, live, 1, 1);
+    expect(absent.map((b) => [b.contents, b.reason])).toEqual([
+      [7, "gone"],
+      [3, "act"],
+      [0, "area"],
     ]);
   });
 });

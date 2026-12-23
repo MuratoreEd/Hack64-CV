@@ -56,4 +56,23 @@ describe("interpretDisplayList", () => {
     expect(batch.uvs.length).toBe(6);
     expect(batch.colors.length).toBe(12);
   });
+
+  it("remembers the segmented address a texture was loaded from", () => {
+    // The harness's segment table is all zeros: 0x09003000 reads 0x80003000.
+    const [batch] = run(
+      [
+        [(0xbb << 24) | 1, 0xffffffff], // G_TEXTURE on
+        [0xfd << 24, 0x09003000], // G_SETTIMG
+        [(0xf5 << 24) | (2 << 19), 0], // G_SETTILE tile 0: RGBA16
+        [0xf3 << 24, 0], // G_LOADBLOCK
+        [0xf2 << 24, (31 * 4) << 12 | (31 * 4)], // G_SETTILESIZE 32×32
+        G_VTX(3, 0, VTX),
+        G_TRI1(0, 1, 2),
+        G_ENDDL,
+      ],
+      [[0, 0, 0], [100, 0, 0], [0, 0, 100]],
+    );
+    expect(batch.texture?.width).toBe(32);
+    expect(batch.source).toEqual({ segAddr: 0x09003000, tlutSegAddr: 0, fmt: 0, siz: 2, palette: 0 });
+  });
 });

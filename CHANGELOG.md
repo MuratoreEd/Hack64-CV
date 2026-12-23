@@ -4,6 +4,172 @@ Versions follow [semver](https://semver.org/). The version lives in
 `src/version.ts`; `src/version.test.ts` fails if this file, `package.json` or
 `bridge/package.json` disagree with it.
 
+## 1.5.0 — 2026-12-22
+
+### Added
+
+- **Show walls in game.** A switch under "Invisible walls" that has Project64
+  itself draw them, see-through and with the right depth, in the colors and
+  kinds picked in the viewer. It follows level changes and savestates by
+  itself. Up to 1024 pieces are drawn, the ones nearest to Mario; most levels
+  have fewer in all. A wall is drawn as flat sheets within 4 units of the
+  exact cells the viewer shows, and a leaky wall as its strip.
+  - Off by default, and the only thing in this tool that writes to the game's
+    memory: a block of expansion memory the game leaves empty, and one link to
+    it. Switching it off, closing the page or closing the tool takes them out
+    again. The ROM and the save file aren't touched.
+  - A savestate made while it is on keeps the walls in it. To get them out,
+    load it and switch this on and off again.
+  - Needs Memory Size set to 8 MB in Project64.
+- **Updates itself.** `Hack64CV.exe` asks GitHub for the newest release when
+  the viewer opens and, if there is one, offers it at the top of the panel with
+  its release notes. "Update" downloads it, checks it against GitHub's
+  checksum, tries it out, puts it in place and restarts; the page reloads and
+  reconnects by itself. Nothing is installed without that click.
+  - The version you had stays next to it as `Hack64CV-previous.exe`.
+  - "Check for updates" at the bottom of the panel turns it off; the tool then
+    never contacts the internet.
+  - Versions before 1.5.0 can't do this: download this one by hand.
+
+## 1.4.0 — 2026-12-22
+
+### Added
+
+- **Live game view.** Connected to the game, the level view is now the game's
+  own picture, every frame: Mario, objects, water, shadows and particles, read
+  from the display list the game has just finished and put back into the
+  world, so you can fly around in it next to the invisible walls. Turn it off
+  with "Live game view" to get the still level.
+- **Follow the game's camera** (G): look through the game's own camera, with
+  its HUD and dialogs on top and the invisible walls drawn in. Flying or
+  dragging takes the camera back.
+- What the game leaves out is drawn too when flying: the rooms Mario isn't in,
+  and, faded, the objects that are off its screen or too far from him, in the
+  pose they are in now.
+
+### Changed
+
+- The still level (live or from a ROM) uses the same renderer: the game's own
+  colour, transparency, culling and fog settings instead of an approximation.
+  Walls are see-through from behind where the game draws only one side.
+
+- **Live mode follows the game frame by frame**: 30 updates a second instead
+  of 10. The bridge waits for the game to finish a frame, reads the whole
+  memory once while it idles, and sends only the 4 KB pages that changed, so
+  Mario, the objects and the collision always belong to the same moment.
+- Mario's badge glides between game frames instead of stepping.
+- When only object surfaces move, only those are filed and drawn again.
+
+### Fixed
+
+- ROM view: in 4x hacks, static scenery was drawn at a quarter of its size and
+  distance from the middle of the level.
+- Level pieces the game moves, turns, scales or switches off by a node of
+  their own are drawn that way, and a room listed twice is drawn once.
+- Moving objects made the graphics driver recompile three shaders on every
+  redraw, around 30 ms each time and much worse spikes.
+- In the game's menus the last level's surface memory holds other data; it was
+  parsed and shown as collision. The last real level now stays up.
+
+## 1.3.2 — 2026-12-22
+
+### Fixed
+
+- **The edge of the level is where the game puts it.** The level boundary was
+  guessed from the geometry, which came out twice too large in any normal-size
+  level with geometry past 8192 (5 areas of the original game, 12 in Extreme
+  Edition, 11 in Twisted Adventures). That moved every collision cell border
+  and probed space Mario can't enter: Extreme Edition's Bowser in the Dark
+  World showed 1280 columns of leaky wall past the edge. It is now read from
+  `find_floor`'s own bounds check, live and from a ROM; the guess remains only
+  for engines whose code isn't recognised. Extended-boundary (4x) hacks were
+  right before and are unchanged. (Where a floor visibly carries on past the
+  edge, the game still stops Mario there; that wall is not reported yet.)
+- Live: the world scale is read from the game's code, so a new level is
+  probed without waiting for Mario to stand somewhere that gives it away.
+  The measurement carries on as a cross-check.
+- ROM view: static scenery is placed by the same transform as its collision
+  (quarter turns exact, pitch and roll included).
+- Object collision is recoloured when the engine's wall threshold changes,
+  and a change of ceiling rule or scale counts as a different ROM.
+
+## 1.3.1 — 2026-12-11
+
+### Changed
+
+- Star, red coin, secret and ! box badges (and Mario's) fade when level
+  geometry is in front of them, instead of drawing through walls at full
+  strength. Each badge is tested at the point it marks, lifted off its
+  floor, against a depth-only render of the level, so it fades as a whole
+  and the floor it stands on never cuts it in half.
+
+### Fixed
+
+- ROM view: **Jump to Mario's start** goes where Mario actually lands
+  entering the course. It used the level script's `MARIO_POS`, which hack
+  tools leave stale ((0, 0, 0), or Bob-omb Battlefield's start in every
+  level) and the game never uses there; the start is now the floor under
+  the object the game links to the course's entry warp node (0x0A), with
+  `MARIO_POS` only as a fallback.
+
+## 1.3.0 — 2026-12-09
+
+### Added
+
+- **Browse a ROM file** without the emulator: **Load ROM…** opens a
+  `.z64`/`.n64`/`.v64` and shows any level, area and act of it through the
+  same pool parse, partition, probe and lists as the live game (`src/rom/`).
+  Level scripts are run the way the game runs them, collision is loaded by a
+  port of `load_area_terrain` down to its arithmetic, and the engine, world
+  scale and star names are read from the ROM's own code. Older SM64 ROM
+  Manager levels (per-area banks, text moved to 0x800000, the fixed DMA
+  block) are handled. Connect goes back to the game; "Browse this ROM"
+  returns to the stage you left.
+- ROM mode has the **textured view** too (geo layouts walked, static scenery
+  objects placed) and reads **macro objects**, so those levels list all
+  their coins and ! boxes.
+- **Object collision**: solid objects (boxes, platforms, Thwomps, a hack's
+  custom scenery) are drawn and their invisible walls probed, built the way
+  `load_object_collision_model` builds them, for every solid object rather
+  than only those near Mario. An "Object collision" toggle sits in the HUD
+  and the inspector names the object behind a block. Their walls are probed
+  only while the game is paused (ROM objects, which never move, at once); a
+  note under the toggle says which state it's in.
+- **Leaky wall edges**: where a diagonal wall's push carries Mario out of
+  its range near a free end, so he clips in and out, the strip is flagged
+  and painted on the wall itself (a 2D/3D switch draws the cells in front of
+  it instead). Each is rated by how much of the face leaks; mild ones (under
+  a third) are hidden behind "include mild ones".
+- **Collision guide**: a **?** in the title opens short articles on each
+  kind of bad collision the probe flags, why it happens and how to fix it.
+  The inspector links to the kind you clicked.
+- **! boxes**: every exclamation box gets a badge in its colour and a row in
+  a new list naming its contents; boxes the level places but the game hasn't
+  loaded are listed dimmed.
+- **Screenshot mode**: **H** (or the button) hides every panel, leaving
+  only the 3D view for clean stage thumbnails. H or Esc brings them back.
+- **Texture viewer**: **Browse textures** lists every texture the level's
+  terrain uses, plus the sky panorama, with a large preview, the address it
+  was loaded from, its format and size, and how many triangles use it.
+  Download one as PNG, or all of them as a ZIP.
+
+### Changed
+
+- The star, red coin and secret lists fold away behind a caret; they start
+  collapsed and remember their state.
+
+### Fixed
+
+- The floor rule (first-in-list or highest) is read from the ROM's code.
+  Ten local hacks rewrite `find_floor_from_list`, and assuming vanilla until
+  Mario stood over two overlapping floors made walls appear and then vanish
+  when you went to check them. Ceilings get their own rule.
+- A defeated object that keeps its collision pointer (the Whomp King) no
+  longer comes back as solid once Mario walks away from it.
+- Object walls no longer flicker while the game runs: platforms that move in
+  steps rested long enough to be scanned, then dropped again.
+- Leaky-edge strips no longer z-fight with the wall they're painted on.
+
 ## 1.2.0 — 2026-11-22
 
 ### Security

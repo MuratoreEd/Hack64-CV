@@ -1,5 +1,10 @@
 // Wire protocol shared by the bridge (Node) and the viewer (browser).
 // Kept dependency-free so the bridge can `import type` it (erased at runtime).
+//
+// The game itself travels as binary messages (ramFrame.ts): the memory pages
+// that changed, once per game frame. The viewer keeps a copy of the memory and
+// reads everything out of it (gameState.ts), in the shapes described here.
+// The rest is JSON.
 
 export const BRIDGE_DEFAULT_PORT = 8081;
 
@@ -9,21 +14,9 @@ export interface Vec3 {
   z: number;
 }
 
-/** Full collision snapshot: the raw surface pool bytes (canonical big-endian),
- * base64-encoded. Sent on connect and whenever the level/area/count changes. */
-export interface SurfacesMessage {
-  type: "surfaces";
-  /** Number of surfaces (gSurfacesAllocated). */
-  count: number;
-  /** KSEG0 address of the surface pool base (so surface addresses match the
-   * game's floor/ceil/wall pointers). */
-  poolBase: number;
-  /** base64 of count * 0x30 canonical big-endian surface bytes. */
-  base64: string;
-}
-
-/** Per-frame game state, including the oracle pointers for validating our
- * reimplemented collision queries against the game's own results. */
+/** Mario and the level, this frame (readState), including the oracle pointers
+ * for validating our reimplemented collision queries against the game's own
+ * results. */
 export interface StateMessage {
   type: "state";
   level: number;
@@ -39,16 +32,6 @@ export interface StateMessage {
   surfaceCount: number;
 }
 
-/** Full RDRAM snapshot (canonical big-endian), used to parse the level's
- * VISUAL geometry (graph nodes + Fast3D display lists + textures) for the
- * textured view. Large (~8 MB → ~11 MB base64), so only sent on request. */
-export interface RdramMessage {
-  type: "rdram";
-  /** Snapshot length in bytes (4 or 8 MB). */
-  size: number;
-  base64: string;
-}
-
 /** Whether the bridge currently has Project64. Sent on connect and whenever it
  * changes: the packaged exe serves the viewer before the emulator is running
  * (and after it closes), and otherwise a viewer that connected then would see
@@ -61,20 +44,39 @@ export interface BridgeMessage {
 }
 
 /** One live object slot: `[slot, behavior, x, y, z, behParams, model,
- * interact, gfxFlags]`. `behavior` is the KSEG0 address of the object's
+ * interact, gfxFlags, collision?]`. `behavior` is the KSEG0 address of the object's
  * behaviour script (Object.behavior), the position is in world units,
  * `behParams` is the raw u32 (oBehParams). `model` is the graph node attached
  * to it (header.gfx.sharedChild, KSEG0; 0 = none), `gfxFlags` whether that is
  * drawn at all (header.gfx.node.flags, GRAPH_RENDER_*), `interact` its
  * oInteractType — what it looks like and what touching it does, to tell a
- * fake star from a real one. The last three are missing from older bridges. */
+ * fake star from a real one. */
 export type ObjectRecord = [
   number, number, number, number, number, number, number?, number?, number?,
+  ObjectCollisionInfo?,
 ];
 
-/** The active objects in gObjectPool. The bridge stays ignorant of what any of
- * them are: the viewer picks out stars and red coins by behaviour script
- * (src/objects/collectibles.ts). Sent on connect and whenever it changes. */
+/** What a solid object (o->collisionData set) needs for the viewer to load
+ * its collision the way the game does, for objects far from Mario too (the
+ * game only loads it within oCollisionDistance). Exact f32 values. */
+export interface ObjectCollisionInfo {
+  /** o->collisionData (KSEG0): the model, in RDRAM. */
+  d: number;
+  /** oPosX/Y/Z. */
+  p: [number, number, number];
+  /** oFaceAnglePitch/Yaw/Roll, as s16. */
+  a: [number, number, number];
+  /** header.gfx.scale. */
+  s: [number, number, number];
+  /** o->transform (16 f32, row-major) once the game has built it
+   * (header.gfx.throwMatrix set), else null. */
+  m: number[] | null;
+  /** oCollisionDistance: how near Mario must be for the game to load it. */
+  r: number;
+}
+
+/** The active objects in gObjectPool (readObjects). The viewer picks out stars and red coins by behaviour script
+ * (src/objects/collectibles.ts). */
 export interface ObjectsMessage {
   type: "objects";
   /** gCurrCourseNum — which course's star names apply. */
@@ -102,21 +104,28 @@ export interface RomMessage {
   base64: string;
 }
 
-export type ServerMessage =
-  | SurfacesMessage
-  | StateMessage
-  | RdramMessage
-  | BridgeMessage
-  | ObjectsMessage
-  | RomMessage;
-
-export interface RefreshMessage {
-  type: "refresh";
+/** How drawing walls in the game is going, to the viewer that asked for it, on
+ * change. `off` only when another viewer has taken over. */
+export interface WallsStatus {
+  type: "walls";
+  /** off; looking for memory nothing uses; ready, with nothing to draw for
+   * the level the game is in; drawing; given up (see `detail`). */
+  state: "off" | "searching" | "waiting" | "on" | "failed";
+  /** When failed: why, in plain words. */
+  detail: string;
+  /** Pieces drawn, and pieces there are. */
+  shown: number;
+  total: number;
 }
 
-/** Ask the bridge for a full RDRAM snapshot (RdramMessage). */
-export interface RdramRequestMessage {
-  type: "rdram";
+export type ServerMessage = BridgeMessage | RomMessage | WallsStatus;
+
+/** A RamFrame has been taken in. The bridge keeps few of them on the way at
+ * once, so a viewer that is busy is sent the newest state when it is ready
+ * rather than a queue of old ones. */
+export interface AckMessage {
+  type: "ack";
+  seq: number;
 }
 
 /** Ask the bridge for a range of the ROM (RomMessage). */
@@ -126,7 +135,24 @@ export interface RomRequestMessage {
   length: number;
 }
 
-export type ClientMessage =
-  | RefreshMessage
-  | RdramRequestMessage
-  | RomRequestMessage;
+/** Flat pieces of wall in one colour: twelve whole numbers each, x, y, z of
+ * four corners in order round the edge, in the game's world units. */
+export interface WallGroup {
+  /** 0xRRGGBB. */
+  color: number;
+  quads: number[];
+}
+
+/** Draw these walls inside the game, in this level and area; or, `on` false,
+ * stop. A shape and a colour is all a viewer can say: where in the game's
+ * memory anything goes, and what is written there, is the bridge's business.
+ * The walls go away when the viewer that asked for them does. */
+export interface WallsMessage {
+  type: "walls";
+  on: boolean;
+  level: number;
+  area: number;
+  groups: WallGroup[];
+}
+
+export type ClientMessage = AckMessage | RomRequestMessage | WallsMessage;

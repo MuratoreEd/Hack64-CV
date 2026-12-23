@@ -3,7 +3,7 @@
 //
 // Why this exists: WebSockets are exempt from the same-origin policy, so
 // without an Origin check ANY page the user happens to have open can connect
-// to the bridge and ask for `{type:"rdram"}` — the emulator's full 8 MB RAM.
+// to the bridge and be sent the emulator's full 8 MB of RAM.
 // Binding to 127.0.0.1 does not help: the browser making the request is on
 // the same machine.
 

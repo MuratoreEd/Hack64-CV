@@ -14,8 +14,12 @@ import type {
 } from "../probe/invisibleWalls";
 import { ANOMALY_KIND_COLOR, ANOMALY_KINDS } from "./palette";
 import type { LevelFog, LevelModel } from "../gfx/level";
-import type { GfxBatch, WrapMode } from "../gfx/f3d";
 import type { SkyboxImage } from "../gfx/skybox";
+import type { FrameScene } from "../gfx/frame/state";
+import { invertRigid } from "../gfx/frame/matrix";
+import type { Ram } from "../gfx/ram";
+import { GameView, LevelView } from "./gameView";
+import type { Unseen } from "../gfx/frame/frame";
 
 const EMPTY_COUNTS = (): Record<SurfaceKind, number> => ({
   [SurfaceKind.Floor]: 0,
@@ -37,8 +41,20 @@ export interface AnomalyBox {
 /** Things in the level worth finding, drawn as fixed-size screen badges. */
 /** "starAbsent": a star the level places on this spot that is not loaded
  * right now (another act, or already gone) — drawn as an outline.
- * "starFake": a troll star (collectibles.ts FakeStar) — grey, crossed out. */
-export type MarkerKind = "star" | "starAbsent" | "starFake" | "redCoin" | "secret";
+ * "starFake": a troll star (collectibles.ts FakeStar) — grey, crossed out.
+ * "box": a yellow exclamation box; "boxRed" / "boxGreen" / "boxBlue" the cap
+ * boxes; "boxAbsent" one that isn't loaded (another act, or broken). */
+export type MarkerKind =
+  | "star"
+  | "starAbsent"
+  | "starFake"
+  | "redCoin"
+  | "secret"
+  | "box"
+  | "boxRed"
+  | "boxGreen"
+  | "boxBlue"
+  | "boxAbsent";
 
 export interface ViewerOptions {
   zFlip?: boolean;
@@ -74,6 +90,12 @@ export class Viewer {
   private staticView: CollisionMeshView | null = null;
   private staticKey: string | null = null;
   private dynamicView: CollisionMeshView | null = null;
+  /** The pool's own object surfaces (a live pool has only those near Mario). */
+  private poolDynamic: Surface[] = [];
+  /** Every object's collision, built by main.ts; shown instead of poolDynamic
+   * when set. */
+  private objectSurfaces: Surface[] | null = null;
+  private objectsVisible = true;
   // Per-kind visibility is the viewer's state, not a mesh's: freshly built
   // meshes inherit it (they used to come back all-visible on every pool
   // refresh while the HUD checkbox still said hidden).
@@ -83,18 +105,38 @@ export class Viewer {
     [SurfaceKind.Ceiling]: true,
   };
   private marioMarker: THREE.Sprite | null = null;
+  /** The badge's way to where the last game frame put Mario. */
+  private marioGlide: { from: THREE.Vector3; to: THREE.Vector3; start: number } | null = null;
   // Star / red-coin badges: one sprite per object, one shared material per
   // kind. Unlike Mario's badge they keep a constant size ON SCREEN, so they
-  // can be spotted from the far side of the level, and they draw through
-  // geometry for the same reason.
+  // can be spotted from the far side of the level, and they still draw
+  // through geometry for the same reason, but faded there (see xrayMaterial).
   private markerGroups: Record<MarkerKind, THREE.Group> = {
     star: new THREE.Group(),
     starAbsent: new THREE.Group(),
     starFake: new THREE.Group(),
     redCoin: new THREE.Group(),
     secret: new THREE.Group(),
+    box: new THREE.Group(),
+    boxRed: new THREE.Group(),
+    boxGreen: new THREE.Group(),
+    boxBlue: new THREE.Group(),
+    boxAbsent: new THREE.Group(),
   };
   private markerMaterials: Partial<Record<MarkerKind, THREE.SpriteMaterial>> = {};
+  // Whether a badge is behind something is read from a depth-only render of
+  // the level (no badges, overlays or sky), made just before each frame. Its
+  // uniforms are shared by every badge material.
+  private xrayTarget = new THREE.WebGLRenderTarget(1, 1, {
+    depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType),
+  });
+  private xrayUniforms: XrayUniforms = {
+    uXrayDepth: { value: this.xrayTarget.depthTexture },
+    uXrayBias: { value: XRAY_BIAS },
+    uXrayLift: { value: XRAY_LIFT },
+    uXrayNear: { value: 10 },
+    uXrayDim: { value: XRAY_BEHIND_OPACITY },
+  };
   private zFlip: boolean;
   // Camera framing is explicit: the last derived bounds are kept so main.ts
   // can reframe() on a real level/area change, while mid-level geometry
@@ -109,22 +151,29 @@ export class Viewer {
   // the anomaly overlay stays visible in both views. Textured is the default
   // and takes over as soon as a model parses; until then applyViewMode falls
   // back to the collision mesh.
-  private modelGroup: THREE.Group | null = null;
+  private levelView: LevelView | null = null;
   private modelScale = 1;
   private texturedVisible = true;
+
+  // The game's own picture, frame by frame (gameView.ts), in place of the
+  // level model while the game is connected. `following`: seen through the
+  // game's camera instead of the free one.
+  private readonly gameView: GameView;
+  private gameViewWanted = true;
+  private following = false;
+  /** Flying or looking around while following hands the camera back. */
+  onFollowEnded: (() => void) | null = null;
 
   // Sky panorama parsed from the game (an inverted cylinder that follows the
   // camera, drawn first and never writing depth, so it acts as a background).
   private skyboxGroup: THREE.Group | null = null;
   private skyboxVisible = true;
 
-  // The game's fog (color + eye distances in world units, parsed from the
-  // display lists). Only fogged model batches opt in (material.fog) — the
+  // The game's fog. Only the level and the game's picture have it: the
   // collision mesh, overlays, marker, and sky always render unfogged. Off by
   // default; the HUD toggle flips it.
   private fogInfo: LevelFog | null = null;
   private fogEnabled = false;
-  private readonly fog = new THREE.Fog(0x000000, 1, 2);
 
   // Probe anomalies: one mesh per kind (for per-kind color + toggles + a
   // single draw call regardless of box count) grouped together, plus one
@@ -136,7 +185,12 @@ export class Viewer {
   private anomalySegsByKind = new Map<InvisibleWallKind, InvisibleWallSegment[]>();
   // Parallel to anomalySegsByKind: the cells + interval each box covers, so a
   // pick can report the clicked column's own numbers, not a segment's union.
-  private anomalyBoxesByKind = new Map<InvisibleWallKind, AnomalyBox[]>();
+  private anomalyBoxesByKind = new Map<InvisibleWallKind, (AnomalyBox | null)[]>();
+  // Leaky walls drawn as the strip on the wall itself (true, the default) or
+  // as the cells in front of it Mario's centre reaches (false). The last
+  // anomaly set is kept so switching redraws it.
+  private leakyFlat = true;
+  private lastAnomalies: InvisibleWallSegment[] = [];
   private anomalyKindVisible = new Map<InvisibleWallKind, boolean>();
   // User-chosen overlay color per kind (HUD color pickers), overriding the
   // palette default; persists across anomaly rebuilds.
@@ -145,6 +199,9 @@ export class Viewer {
   // integer column physically sits (columnSpan).
   private anomalyScale = 1;
   private anomalyHighlight: THREE.Mesh | null = null;
+  private highlightedSegment: InvisibleWallSegment | null = null;
+  // Per kind: the first triangle of each pick item (see setAnomalies).
+  private anomalyItemStart = new Map<InvisibleWallKind, number[]>();
   private raycaster = new THREE.Raycaster();
   private pointerDown: { x: number; y: number } | null = null;
   /** Called on a click that hits (or misses) an anomaly quad. */
@@ -162,7 +219,7 @@ export class Viewer {
 
     this.scene.background = new THREE.Color(0x12141a);
 
-    this.camera = new THREE.PerspectiveCamera(60, w / h, 10, 500000);
+    this.camera = new THREE.PerspectiveCamera(FREE_FOV, w / h, 10, 500000);
     this.camera.position.set(4000, 4000, 4000);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -173,6 +230,9 @@ export class Viewer {
     this.baseRatio = Math.min(window.devicePixelRatio, 2);
     this.renderer.setPixelRatio(this.baseRatio);
     container.appendChild(this.renderer.domElement);
+    this.gameView = new GameView(this.renderer);
+    this.gameView.group.visible = false;
+    this.scene.add(this.gameView.group);
 
     this.camera.rotation.order = "YXZ";
 
@@ -221,6 +281,10 @@ export class Viewer {
       const dx = e.clientX - this.lastPointer.x;
       const dy = e.clientY - this.lastPointer.y;
       this.lastPointer = { x: e.clientX, y: e.clientY };
+      if (this.following) {
+        if (dx === 0 && dy === 0) return;
+        this.endFollowing();
+      }
       this.yaw -= dx * 0.0035;
       this.pitch = THREE.MathUtils.clamp(
         this.pitch - dy * 0.0035,
@@ -273,11 +337,31 @@ export class Viewer {
         this.frame(bounds);
       }
     }
+    this.poolDynamic = surfaces.filter(isDynamic);
+    if (!this.objectSurfaces) this.rebuildDynamic();
+    this.applyViewMode();
+  }
+
+  /** Show every object's collision (null: fall back to the pool's own object
+   * surfaces). */
+  setObjectSurfaces(surfaces: Surface[] | null): void {
+    this.objectSurfaces = surfaces;
+    this.rebuildDynamic();
+    this.applyViewMode();
+  }
+
+  /** Object collision on or off — in the textured view too, where it is the
+   * only sign of the solid objects (the textured view draws no objects). */
+  setObjectsVisible(visible: boolean): void {
+    this.objectsVisible = visible;
+    this.applyViewMode();
+  }
+
+  private rebuildDynamic(): void {
     this.replaceView(
       "dynamic",
-      buildCollisionMesh(surfaces.filter(isDynamic), { zFlip: this.zFlip }),
+      buildCollisionMesh(this.objectSurfaces ?? this.poolDynamic, { zFlip: this.zFlip }),
     );
-    this.applyViewMode();
   }
 
   private replaceView(which: "static" | "dynamic", view: CollisionMeshView): void {
@@ -321,22 +405,15 @@ export class Viewer {
   // --- Textured level model ---
 
   get hasLevelModel(): boolean {
-    return this.modelGroup !== null;
+    return this.levelView !== null;
   }
 
   /** Swap in a freshly parsed level model (null to clear). */
   setLevelModel(model: LevelModel | null): void {
-    if (this.modelGroup) {
-      this.scene.remove(this.modelGroup);
-      this.modelGroup.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
-          const mat = obj.material as THREE.MeshBasicMaterial;
-          mat.map?.dispose();
-          mat.dispose();
-        }
-      });
-      this.modelGroup = null;
+    if (this.levelView) {
+      this.scene.remove(this.levelView.group);
+      this.levelView.dispose();
+      this.levelView = null;
     }
     if (this.skyboxGroup) {
       this.scene.remove(this.skyboxGroup);
@@ -351,10 +428,8 @@ export class Viewer {
       this.skyboxGroup = null;
     }
     if (model) {
-      const group = new THREE.Group();
-      for (const batch of model.batches) group.add(this.batchMesh(batch));
-      this.modelGroup = group;
-      this.scene.add(group);
+      this.levelView = new LevelView(this.renderer, model.source);
+      this.scene.add(this.levelView.group);
       this.updateModelTransform();
       if (model.skybox) {
         this.skyboxGroup = this.buildSkybox(model.skybox);
@@ -365,6 +440,73 @@ export class Viewer {
     this.fogInfo = model?.fog ?? null;
     this.applyFog();
     this.applyViewMode();
+  }
+
+  // --- The game's own picture ---
+
+  /** Show a game frame (null: there is none to show). `changed`: which memory
+   * it brought, null for all of it. */
+  setGameFrame(
+    frame: FrameScene | null,
+    unseen: Unseen | null,
+    ram: Ram | null,
+    changed: ((addr: number, len: number) => boolean) | null,
+  ): void {
+    const had = this.gameView.frame !== null;
+    if (frame && unseen && ram) this.gameView.set(frame, unseen, ram, changed);
+    else this.gameView.frame = null;
+    if (had !== (this.gameView.frame !== null)) this.applyViewMode();
+    if (this.following) this.followGame();
+    this.needsRender = true;
+  }
+
+  /** Whether frames are wanted at all; interpreting one isn't free. */
+  get wantsGameFrames(): boolean {
+    return this.gameViewWanted && this.texturedVisible;
+  }
+
+  setGameViewWanted(wanted: boolean): void {
+    this.gameViewWanted = wanted;
+    if (!wanted) this.gameView.frame = null; // what's next starts afresh
+    this.applyViewMode();
+  }
+
+  /** Look through the game's camera, or stay where it last was. */
+  setFollowing(on: boolean): void {
+    if (on === this.following) return;
+    this.following = on;
+    if (on) this.followGame();
+    else {
+      // Carry on from here: level, with the viewer's own lens.
+      const e = new THREE.Euler().setFromQuaternion(this.camera.quaternion, "YXZ");
+      this.pitch = THREE.MathUtils.clamp(e.x, -Math.PI / 2 + 0.02, Math.PI / 2 - 0.02);
+      this.yaw = e.y;
+      this.camera.fov = FREE_FOV;
+      this.camera.updateProjectionMatrix();
+      this.applyLook();
+    }
+    this.applyFog();
+    this.applyViewMode();
+  }
+
+  private get showsGame(): boolean {
+    return this.wantsGameFrames && this.gameView.frame !== null;
+  }
+
+  private followGame(): void {
+    const { camera, projection } = this.gameView.frame ?? {};
+    if (!camera || !projection) return;
+    // Row vectors to THREE's columns: the same sixteen numbers in order.
+    const pose = new THREE.Matrix4().fromArray(invertRigid(camera));
+    this.camera.quaternion.setFromRotationMatrix(pose);
+    this.camera.position.setFromMatrixPosition(pose).divideScalar(this.modelScale);
+    const cot = Math.abs(projection[5] / projection[11]);
+    // The game's picture is 4:3: a wider window shows more to the sides, a
+    // narrower one more above and below.
+    const narrow = Math.max(1, 4 / 3 / this.camera.aspect);
+    this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(narrow / cot));
+    this.camera.updateProjectionMatrix();
+    this.needsRender = true;
   }
 
   get hasFog(): boolean {
@@ -378,28 +520,9 @@ export class Viewer {
   }
 
   private applyFog(): void {
-    const f = this.fogInfo;
-    const want = f !== null && this.fogEnabled;
-    // Flipping scene.fog needs a program rebuild on the participating
-    // materials; mark them dirty explicitly rather than relying on the
-    // renderer noticing the fog swap on its own.
-    if (want !== (this.scene.fog !== null) && this.modelGroup) {
-      this.modelGroup.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          const mat = obj.material as THREE.MeshBasicMaterial;
-          if (mat.fog) mat.needsUpdate = true;
-        }
-      });
-    }
-    if (want && f) {
-      this.fog.color.setRGB(...f.color, THREE.SRGBColorSpace);
-      // Distances are world units; the scene is collision space.
-      this.fog.near = f.near / this.modelScale;
-      this.fog.far = f.far / this.modelScale;
-      this.scene.fog = this.fog;
-    } else {
-      this.scene.fog = null;
-    }
+    // The game's camera always gets the game's fog.
+    this.gameView.assets.uniforms.uFogDepth.value.w = this.fogEnabled || this.following ? 1 : 0;
+    if (this.levelView) this.levelView.assets.uniforms.uFogDepth.value.w = this.fogEnabled ? 1 : 0;
     this.needsRender = true;
   }
 
@@ -479,6 +602,8 @@ export class Viewer {
   setModelScale(scale: number): void {
     if (scale === this.modelScale) return;
     this.modelScale = scale;
+    this.xrayUniforms.uXrayBias.value = XRAY_BIAS / scale;
+    this.xrayUniforms.uXrayLift.value = XRAY_LIFT / scale;
     this.updateModelTransform();
     this.applyFog(); // fog distances are world units / scale
   }
@@ -491,74 +616,25 @@ export class Viewer {
   }
 
   private updateModelTransform(): void {
-    if (!this.modelGroup) return;
     const s = 1 / this.modelScale;
-    this.modelGroup.scale.set(s, s, this.zFlip ? -s : s);
+    this.gameView.group.scale.set(s, s, this.zFlip ? -s : s);
+    this.gameView.assets.uniforms.uScale.value = s;
     this.needsRender = true;
+    if (!this.levelView) return;
+    this.levelView.group.scale.copy(this.gameView.group.scale);
+    this.levelView.assets.uniforms.uScale.value = s;
   }
 
   private applyViewMode(): void {
-    const textured = this.texturedVisible && this.modelGroup !== null;
-    if (this.modelGroup) this.modelGroup.visible = textured;
+    const game = this.showsGame;
+    const textured = game || (this.texturedVisible && this.levelView !== null);
+    this.gameView.group.visible = game;
+    if (this.levelView) this.levelView.group.visible = textured && !game;
+    this.gameView.setUnseenVisible(!this.following);
     if (this.staticView) this.staticView.group.visible = !textured;
-    if (this.dynamicView) this.dynamicView.group.visible = !textured;
+    // The live view has the objects themselves.
+    if (this.dynamicView) this.dynamicView.group.visible = this.objectsVisible && !game;
     this.needsRender = true;
-  }
-
-  private batchMesh(batch: GfxBatch): THREE.Mesh {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute(
-      "position",
-      new THREE.Float32BufferAttribute(batch.positions, 3),
-    );
-    geo.setAttribute("uv", new THREE.Float32BufferAttribute(batch.uvs, 2));
-    // The RDP multiplies texel × shade in display (sRGB) space. Three decodes
-    // the sRGB texture to linear but takes vertex colors AS linear, so raw
-    // shades rendered shadows far too bright (0.5 came out ≈0.73). Decoding the
-    // shade too makes linear(tex)·linear(shade) encode back to ≈ tex·shade.
-    const colors = new Float32Array(batch.colors.length);
-    for (let i = 0; i < colors.length; i++) {
-      colors[i] = i % 4 === 3 ? batch.colors[i] : srgbToLinear(batch.colors[i]);
-    }
-    geo.setAttribute("color", new THREE.BufferAttribute(colors, 4));
-
-    const wrap = (m: WrapMode): THREE.Wrapping =>
-      m === "repeat"
-        ? THREE.RepeatWrapping
-        : m === "mirror"
-          ? THREE.MirroredRepeatWrapping
-          : THREE.ClampToEdgeWrapping;
-
-    let map: THREE.DataTexture | undefined;
-    if (batch.texture) {
-      map = new THREE.DataTexture(
-        batch.texture.rgba,
-        batch.texture.width,
-        batch.texture.height,
-        THREE.RGBAFormat,
-        THREE.UnsignedByteType,
-      );
-      map.wrapS = wrap(batch.wrapS);
-      map.wrapT = wrap(batch.wrapT);
-      map.magFilter = THREE.LinearFilter;
-      map.minFilter = THREE.LinearMipmapLinearFilter;
-      map.generateMipmaps = true;
-      map.colorSpace = THREE.SRGBColorSpace;
-      map.needsUpdate = true;
-    }
-    const mat = new THREE.MeshBasicMaterial({
-      map,
-      vertexColors: true, // N64 combine approximation: texture × shade
-      side: THREE.DoubleSide,
-      fog: batch.fogged, // only materials the game drew with G_FOG
-    });
-    if (batch.layer >= 5) {
-      mat.transparent = true;
-      mat.depthWrite = false;
-    } else {
-      mat.alphaTest = 0.3; // cutout foliage/fences (RGBA16 has 1-bit alpha)
-    }
-    return new THREE.Mesh(geo, mat);
   }
 
   /** Append the 36 vertices (12 triangles, 108 floats) of an axis-aligned box
@@ -674,6 +750,39 @@ export class Viewer {
     return out;
   }
 
+  /** The triangles one segment draws as: its boxes (12 triangles a box, one
+   * AnomalyBox each), or, for a leaky wall in flat mode, its strip on the
+   * wall (2 triangles a band, no boxes). `per` = triangles per pick item. */
+  private segmentShape(
+    s: InvisibleWallSegment,
+    boxes?: (AnomalyBox | null)[],
+  ): { positions: number[]; per: number } {
+    if (this.leakyFlat && s.kind === "leaky-wall" && s.leakStrip && s.leakStrip.length > 0) {
+      const zs = this.zFlip ? -1 : 1;
+      const q = s.leakStrip;
+      const positions = new Array<number>(q.length);
+      for (let i = 0; i < q.length; i += 3) {
+        positions[i] = q[i];
+        positions[i + 1] = q[i + 1];
+        positions[i + 2] = q[i + 2] * zs;
+      }
+      // One pick item for the whole strip: a click anywhere on it is the wall.
+      boxes?.push(null);
+      return { positions, per: positions.length / 9 };
+    }
+    return { positions: this.segmentBoxes(s, boxes as AnomalyBox[] | undefined), per: 12 };
+  }
+
+  /** Draw leaky walls as the strip on the wall (true) or as the cells in
+   * front of it (false), and redraw what's on screen that way. */
+  setLeakyFlat(flat: boolean): void {
+    if (flat === this.leakyFlat) return;
+    this.leakyFlat = flat;
+    const picked = this.highlightedSegment;
+    this.setAnomalies(this.lastAnomalies, this.anomalyScale);
+    if (picked && this.lastAnomalies.includes(picked)) this.highlightSegment(picked);
+  }
+
   /** Render probe anomalies as glowing unit columns — one box per blocked
    * cell (adjacent equal-height cells fused, union unchanged), colored by
    * kind. One mesh (one draw call) per kind regardless of how many boxes it
@@ -681,6 +790,8 @@ export class Viewer {
    * clear. */
   setAnomalies(segments: InvisibleWallSegment[], worldScale = 1): void {
     this.anomalyScale = worldScale;
+    this.lastAnomalies = segments;
+    this.onAnomaliesChange?.();
     for (const mesh of this.anomalyMeshes.values()) {
       this.anomalyGroup.remove(mesh);
       mesh.geometry.dispose();
@@ -689,6 +800,7 @@ export class Viewer {
     this.anomalyMeshes.clear();
     this.anomalySegsByKind.clear();
     this.anomalyBoxesByKind.clear();
+    this.anomalyItemStart.clear();
     this.highlightSegment(null);
     this.needsRender = true;
     if (segments.length === 0) return;
@@ -701,17 +813,22 @@ export class Viewer {
     }
 
     for (const [kind, segs] of byKind) {
-      // One owning segment per box (not per segment) so a raycast face can
-      // map straight back to it — a segment now contributes many boxes.
+      // One owning segment per pick item (a box, or a whole leaky strip),
+      // and the triangle each item starts at, so a raycast face maps
+      // straight back to it — a segment contributes many boxes.
       const chunks: number[][] = [];
       const boxSegs: InvisibleWallSegment[] = [];
-      const boxes: AnomalyBox[] = [];
+      const boxes: (AnomalyBox | null)[] = [];
+      const starts: number[] = [];
       let total = 0;
       for (const s of segs) {
-        const q = this.segmentBoxes(s, boxes);
+        const { positions: q, per } = this.segmentShape(s, boxes);
         chunks.push(q);
+        for (let i = 0; i < q.length / 9 / per; i++) {
+          starts.push(total / 9 + i * per);
+          boxSegs.push(s);
+        }
         total += q.length;
-        for (let i = 0; i < q.length / 108; i++) boxSegs.push(s);
       }
       const positions = new Float32Array(total);
       let p = 0;
@@ -726,8 +843,14 @@ export class Viewer {
         depthWrite: false,
         fog: false, // overlays must stay legible with game fog on
       });
+      // Strips lie on the wall: pull them toward the camera so they win
+      // against the collision mesh drawn in the same plane.
+      mat.polygonOffset = true;
+      mat.polygonOffsetFactor = -2;
+      mat.polygonOffsetUnits = -4;
       const mesh = new THREE.Mesh(geo, mat);
       mesh.visible = this.anomalyKindVisible.get(kind) ?? true;
+      this.anomalyItemStart.set(kind, starts);
       this.anomalyMeshes.set(kind, mesh);
       this.anomalySegsByKind.set(kind, boxSegs);
       this.anomalyBoxesByKind.set(kind, boxes);
@@ -735,13 +858,28 @@ export class Viewer {
     }
   }
 
+  /** The walls, or how they're shown, changed. */
+  onAnomaliesChange: (() => void) | null = null;
+
+  /** What's on screen of a kind: its colour, or null while it is hidden. */
+  shownAnomalyColor(kind: InvisibleWallKind): number | null {
+    if (!this.anomalyGroup.visible || this.anomalyKindVisible.get(kind) === false) return null;
+    return this.anomalyKindColor.get(kind) ?? ANOMALY_KIND_COLOR[kind];
+  }
+
+  get shownAnomalies(): { segments: readonly InvisibleWallSegment[]; scale: number } {
+    return { segments: this.lastAnomalies, scale: this.anomalyScale };
+  }
+
   setAnomaliesVisible(visible: boolean): void {
     this.anomalyGroup.visible = visible;
+    this.onAnomaliesChange?.();
     this.needsRender = true;
   }
 
   setAnomalyKindVisible(kind: InvisibleWallKind, visible: boolean): void {
     this.anomalyKindVisible.set(kind, visible);
+    this.onAnomaliesChange?.();
     const mesh = this.anomalyMeshes.get(kind);
     if (mesh) mesh.visible = visible;
     this.needsRender = true;
@@ -751,6 +889,7 @@ export class Viewer {
    * anomaly rebuild keeps the choice. */
   setAnomalyKindColor(kind: InvisibleWallKind, color: number): void {
     this.anomalyKindColor.set(kind, color);
+    this.onAnomaliesChange?.();
     const mesh = this.anomalyMeshes.get(kind);
     if (mesh) (mesh.material as THREE.MeshBasicMaterial).color.setHex(color);
     this.needsRender = true;
@@ -782,19 +921,27 @@ export class Viewer {
       this.onAnomalyPick(null, null);
       return;
     }
-    // Twelve triangles per box; anomalySegsByKind has one entry per box (in
-    // the same emission order), so faceIndex/12 indexes straight into it.
+    // anomalyItemStart holds the first triangle of each pick item (box or
+    // strip) in emission order: the last one at or before the hit face.
     let kind: InvisibleWallKind | null = null;
     for (const [k, m] of this.anomalyMeshes) if (m === hit.object) kind = k;
     if (!kind) return;
-    const boxIndex = Math.floor(faceIndex / 12);
+    const starts = this.anomalyItemStart.get(kind) ?? [];
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= faceIndex) lo = mid;
+      else hi = mid - 1;
+    }
+    const boxIndex = lo;
     const seg = this.anomalySegsByKind.get(kind)?.[boxIndex];
     const box = this.anomalyBoxesByKind.get(kind)?.[boxIndex];
     this.highlightSegment(seg ?? null);
     this.onAnomalyPick(seg ?? null, box ?? null);
   }
 
-  private highlightSegment(seg: InvisibleWallSegment | null): void {
+  highlightSegment(seg: InvisibleWallSegment | null): void {
     if (this.anomalyHighlight) {
       this.anomalyGroup.remove(this.anomalyHighlight);
       this.anomalyHighlight.geometry.dispose();
@@ -802,11 +949,12 @@ export class Viewer {
       this.anomalyHighlight = null;
       this.needsRender = true;
     }
+    this.highlightedSegment = seg;
     if (!seg) return;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute(
       "position",
-      new THREE.BufferAttribute(new Float32Array(this.segmentBoxes(seg)), 3),
+      new THREE.BufferAttribute(new Float32Array(this.segmentShape(seg).positions), 3),
     );
     const mat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
@@ -823,7 +971,11 @@ export class Viewer {
     this.needsRender = true;
   }
 
-  setMarioPosition(pos: { x: number; y: number; z: number } | null): void {
+  /** Put Mario's badge at `pos` (null: hide it). `glide`: he moved there over
+   * the last game frame, so get there over the next one instead of jumping:
+   * the game runs at 30 frames a second, the screen faster. */
+  setMarioPosition(pos: { x: number; y: number; z: number } | null, glide = false): void {
+    this.marioGlide = null;
     if (!pos) {
       if (this.marioMarker) {
         this.marioMarker.visible = false;
@@ -835,7 +987,7 @@ export class Viewer {
       // A small camera-facing badge — white disc with a red "M" — 1/20th the
       // radius of the old sphere, so the marker pinpoints exactly where Mario
       // is and which wall he's touching instead of swallowing the area.
-      // Drawn through geometry (no depth test) so he stays locatable.
+      // Drawn through geometry (faded there, see xrayMaterial) so he stays locatable.
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = 128;
       const g = canvas.getContext("2d")!;
@@ -851,7 +1003,10 @@ export class Viewer {
       const map = new THREE.CanvasTexture(canvas);
       map.colorSpace = THREE.SRGBColorSpace;
       const marker = new THREE.Sprite(
-        new THREE.SpriteMaterial({ map, depthTest: false, fog: false }),
+        xrayMaterial(
+          new THREE.SpriteMaterial({ map, depthTest: false, fog: false }),
+          this.xrayUniforms,
+        ),
       );
       marker.scale.set(6, 6, 1); // radius 3: the old sphere's 60 / 20
       marker.renderOrder = 4; // above the anomaly boxes and highlight
@@ -859,8 +1014,18 @@ export class Viewer {
       this.scene.add(marker);
     }
     const zs = this.zFlip ? -1 : 1;
+    const to = new THREE.Vector3(pos.x, pos.y, pos.z * zs);
+    const at = this.marioMarker.position;
+    if (glide && this.marioMarker.visible) {
+      if (at.equals(to)) return; // standing still: nothing to draw
+      if (at.distanceTo(to) < GLIDE_MAX / this.modelScale) {
+        this.marioGlide = { from: at.clone(), to, start: performance.now() };
+        this.needsRender = true;
+        return;
+      }
+    }
     this.marioMarker.visible = true;
-    this.marioMarker.position.set(pos.x, pos.y, pos.z * zs);
+    at.copy(to);
     this.needsRender = true;
   }
 
@@ -869,13 +1034,17 @@ export class Viewer {
     const group = this.markerGroups[kind];
     group.clear(); // sprites share one geometry and the kind's material
     if (points.length > 0) {
-      const material = (this.markerMaterials[kind] ??= markerMaterial(kind));
+      const material = (this.markerMaterials[kind] ??= xrayMaterial(
+        markerMaterial(kind),
+        this.xrayUniforms,
+      ));
       const zs = this.zFlip ? -1 : 1;
       for (const p of points) {
         const sprite = new THREE.Sprite(material);
         sprite.position.set(p.x, p.y, p.z * zs);
         sprite.scale.setScalar(MARKER_SIZE[kind]);
-        sprite.renderOrder = 3; // over the anomaly boxes, under Mario
+        // Over the anomaly boxes, under Mario; a star box's star over its box.
+        sprite.renderOrder = kind.startsWith("box") ? 2 : 3;
         group.add(sprite);
       }
     }
@@ -891,6 +1060,7 @@ export class Viewer {
    * keeping the direction it already faces: the point lands in the middle of
    * the view, `JUMP_DISTANCE` world units ahead. */
   jumpTo(pos: { x: number; y: number; z: number }): void {
+    this.endFollowing();
     const zs = this.zFlip ? -1 : 1;
     const target = new THREE.Vector3(pos.x, pos.y, pos.z * zs);
     this.camera.updateMatrixWorld();
@@ -967,6 +1137,7 @@ export class Viewer {
     const h = this.container.clientHeight || window.innerHeight;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    if (this.following) this.followGame();
     this.renderer.setSize(w, h);
     this.needsRender = true;
   }
@@ -1007,6 +1178,12 @@ export class Viewer {
     return this.keys.size > (this.keys.has("ShiftLeft") ? 1 : 0);
   }
 
+  private endFollowing(): void {
+    if (!this.following) return;
+    this.setFollowing(false);
+    this.onFollowEnded?.();
+  }
+
   private applyLook(): void {
     this.camera.rotation.set(this.pitch, this.yaw, 0);
     this.needsRender = true;
@@ -1017,6 +1194,7 @@ export class Viewer {
   private updateFly(): void {
     const dt = Math.min(this.clock.getDelta(), 0.1);
     if (!this.flying()) return;
+    this.endFollowing();
     const speed =
       this.flySpeed *
       this.flySpeedScale *
@@ -1053,13 +1231,70 @@ export class Viewer {
       this.renderer.setPixelRatio(this.baseRatio);
       this.needsRender = true;
     }
+    if (this.marioGlide && this.marioMarker) {
+      const { from, to, start } = this.marioGlide;
+      const t = Math.min(1, (performance.now() - start) / GAME_FRAME_MS);
+      this.marioMarker.position.lerpVectors(from, to, t);
+      if (t === 1) this.marioGlide = null;
+      this.needsRender = true;
+    }
     if (!this.needsRender) return;
     this.needsRender = false;
     // Keep the sky centered on the eye so it reads as infinitely far away.
     if (this.skyboxGroup) this.skyboxGroup.position.copy(this.camera.position);
+    // Up close Mario is there in person; from afar he needs his badge.
+    if (this.marioMarker) {
+      const near = this.camera.position.distanceTo(this.marioMarker.position) * this.modelScale;
+      this.marioMarker.layers.set(this.showsGame && near < BADGE_FROM ? 1 : 0);
+    }
+    this.renderXrayDepth();
     this.renderer.render(this.scene, this.camera);
+    if (this.following && this.showsGame) {
+      const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
+      this.gameView.renderOverlay(this.renderer, w, h);
+    }
+  }
+
+  /** Render the level's depth alone into xrayTarget, for the badges to test
+   * against: what isn't level (badges, overlays, sky, grid) is hidden for the
+   * pass. Skipped when no badge is on screen to use it. */
+  private renderXrayDepth(): void {
+    const badges: THREE.Object3D[] = Object.values(this.markerGroups);
+    if (this.marioMarker) badges.push(this.marioMarker);
+    if (!badges.some((b) => b.visible && (b === this.marioMarker || b.children.length > 0))) {
+      return;
+    }
+    const hidden = [...badges, this.anomalyGroup, this.helpers];
+    if (this.skyboxGroup) hidden.push(this.skyboxGroup);
+    const was = hidden.map((o) => o.visible);
+    for (const o of hidden) o.visible = false;
+
+    // Half of CSS resolution: one sample per badge needs no more.
+    const size = this.renderer.getSize(new THREE.Vector2());
+    const w = Math.max(1, Math.round(size.x / 2));
+    const h = Math.max(1, Math.round(size.y / 2));
+    if (this.xrayTarget.width !== w || this.xrayTarget.height !== h) {
+      this.xrayTarget.setSize(w, h);
+    }
+    this.xrayUniforms.uXrayNear.value = this.camera.near;
+    this.renderer.setRenderTarget(this.xrayTarget);
+    this.renderer.clear();
+    this.renderer.render(this.scene, this.camera);
+    this.renderer.setRenderTarget(null);
+
+    hidden.forEach((o, i) => (o.visible = was[i]));
   }
 }
+
+/** The free camera's vertical field of view. */
+const FREE_FOV = 60;
+
+/** One frame of the game (30 a second). */
+const GAME_FRAME_MS = 1000 / 30;
+/** With the live view on, how far off Mario gets his badge (world units). */
+const BADGE_FROM = 4000;
+/** Further than this in one frame (world units) is a warp, not a step. */
+const GLIDE_MAX = 500;
 
 /** How far back a jump leaves the camera, in world units (Mario is 160 tall;
  * the game's own camera sits about this far behind him). */
@@ -1073,6 +1308,19 @@ const MARKER_SIZE: Record<MarkerKind, number> = {
   starFake: 0.032,
   redCoin: 0.026,
   secret: 0.03,
+  box: 0.028,
+  boxRed: 0.028,
+  boxGreen: 0.028,
+  boxBlue: 0.028,
+  boxAbsent: 0.026,
+};
+
+/** Fill and edge of each exclamation-box badge. */
+const BOX_BADGE: Partial<Record<MarkerKind, { fill: string; edge: string; mark: string }>> = {
+  box: { fill: "#f2c218", edge: "#5a3d00", mark: "#5a3d00" },
+  boxRed: { fill: "#d8322a", edge: "#4a0b07", mark: "#ffffff" },
+  boxGreen: { fill: "#2fa34a", edge: "#0b3a17", mark: "#ffffff" },
+  boxBlue: { fill: "#2f6fe0", edge: "#0b2152", mark: "#ffffff" },
 };
 
 /** A star, a red coin or a secret, drawn on a canvas once per kind. */
@@ -1119,6 +1367,22 @@ function markerMaterial(kind: MarkerKind): THREE.SpriteMaterial {
       g.strokeStyle = "#f3e3a1";
       g.stroke();
     }
+  } else if (kind.startsWith("box")) {
+    // An exclamation box: a rounded square with a "!". Not loaded: an outline.
+    const absent = kind === "boxAbsent";
+    const colors = BOX_BADGE[kind] ?? { fill: "rgba(20, 22, 30, 0.55)", edge: "#f3e3a1", mark: "#f3e3a1" };
+    g.beginPath();
+    g.roundRect(12, 12, 104, 104, 18);
+    g.fillStyle = colors.fill;
+    g.fill();
+    g.lineWidth = absent ? 9 : 8;
+    g.strokeStyle = colors.edge;
+    g.stroke();
+    g.font = "900 84px system-ui, Segoe UI, sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillStyle = colors.mark;
+    g.fillText("!", 64, 70);
   } else if (kind === "secret") {
     // Secrets are invisible in the game; a diamond with a question mark.
     g.beginPath();
@@ -1161,11 +1425,77 @@ function markerMaterial(kind: MarkerKind): THREE.SpriteMaterial {
   });
 }
 
+/** How much of a badge still shows when something is in front of it. */
+const XRAY_BEHIND_OPACITY = 0.3;
+
+/** A badge sits on its object's origin, usually right on a floor: the point
+ * tested for "is something in front of it" is lifted this many world units
+ * off it, and only counts as hidden when the nearest level surface on that
+ * line of sight is more than XRAY_BIAS world units (plus
+ * XRAY_BIAS_PER_DISTANCE of the distance, for depth-buffer precision) in
+ * front of it. */
+const XRAY_LIFT = 40;
+const XRAY_BIAS = 60;
+const XRAY_BIAS_PER_DISTANCE = 0.004;
+
+type XrayUniforms = {
+  uXrayDepth: { value: THREE.DepthTexture | null };
+  uXrayBias: { value: number };
+  uXrayLift: { value: number };
+  uXrayNear: { value: number };
+  uXrayDim: { value: number };
+};
+
+/** Fade a badge material's sprites as a whole when level geometry is in
+ * front of them. Each sprite reads, in its vertex shader, the level's depth
+ * (xrayTarget) at the one point it marks and compares it with that point's
+ * own depth, so a sprite is either full or faded, never cut in pieces by the
+ * floor it stands on. Still drawn without a depth test, as before. */
+function xrayMaterial(m: THREE.SpriteMaterial, uniforms: XrayUniforms): THREE.SpriteMaterial {
+  m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "void main() {",
+        `uniform sampler2D uXrayDepth;
+uniform float uXrayBias;
+uniform float uXrayLift;
+uniform float uXrayNear;
+uniform float uXrayDim;
+varying float vXray;
+void main() {`,
+      )
+      .replace(
+        "gl_Position = projectionMatrix * mvPosition;",
+        `gl_Position = projectionMatrix * mvPosition;
+	// The marked point, lifted off its floor, then pulled toward the eye by
+	// the bias (never past the near plane): hidden if the level is nearer.
+	vec4 xrayC = viewMatrix * vec4(modelMatrix[3].xyz + vec3(0.0, uXrayLift, 0.0), 1.0);
+	float xrayD = -xrayC.z;
+	vXray = 1.0;
+	if (xrayD > 0.0) {
+		float xrayTo = max(xrayD - uXrayBias - xrayD * ${XRAY_BIAS_PER_DISTANCE.toFixed(4)},
+			min(xrayD, uXrayNear * 1.01));
+		vec4 xrayClip = projectionMatrix * vec4(xrayC.xyz * (xrayTo / xrayD), 1.0);
+		vec3 xrayNdc = xrayClip.xyz / xrayClip.w;
+		if (all(lessThan(abs(xrayNdc.xy), vec2(1.0)))) {
+			float xrayScene = texture2D(uXrayDepth, xrayNdc.xy * 0.5 + 0.5).r;
+			if (xrayScene < xrayNdc.z * 0.5 + 0.5) vXray = uXrayDim;
+		}
+	}`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("void main() {", "varying float vXray;\nvoid main() {")
+      .replace(
+        "#include <alphatest_fragment>",
+        "diffuseColor.a *= vXray;\n\t#include <alphatest_fragment>",
+      );
+  };
+  // One program for every badge, whatever its kind.
+  m.customProgramCacheKey = () => "xray-sprite";
+  return m;
+}
+
 const FLY_KEYS = new Set([
   "KeyW", "KeyA", "KeyS", "KeyD", "KeyC", "Space", "ShiftLeft",
 ]);
-
-/** sRGB transfer function, decoding a 0..1 display value to linear. */
-function srgbToLinear(c: number): number {
-  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-}

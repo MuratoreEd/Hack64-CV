@@ -4,7 +4,8 @@
 //      for Project64 instead of crashing when it isn't up yet, and re-attaches
 //      automatically when the emulator is closed and reopened),
 //   3. opens the viewer in the default browser (unless --no-open),
-//   4. if another instance is already serving, just opens the browser.
+//   4. if another instance is already serving, just opens the browser,
+//   5. in a public release, updates itself when told to (update.ts).
 //
 // Dev never uses this file (start.cmd runs index.ts + Vite); it exists for
 // `npm run build:exe`, which bundles it with esbuild and packs it with pkg.
@@ -15,12 +16,21 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { WebSocketServer } from "ws";
 import { LOOPBACK_HOST, verifyClient } from "./wsGuard.js";
-import { startBridgeSession } from "./session.js";
+import { startBridgeSession, stopOnExit } from "./session.js";
 import { parsePort } from "./args.js";
+import { SELF_CHECK_ARG, Updater, selfCheckLine, serveUpdate } from "./update.js";
+import { startProgram } from "./win32.js";
+import { HEALTH_PATH } from "../../src/net/update.js";
 import { APP_VERSION as VERSION } from "../../src/version.js";
 
+/** False in a public release (scripts/buildExe.mjs). Only those update
+ * themselves: the everyday build would be replaced by one without its tools. */
+declare const __DEV_TOOLS__: boolean;
+
 const DEFAULT_PORT = 8081;
-const HEALTH_PATH = "/iwv-health";
+/** Started by the version it replaces, which is about to end. */
+const AFTER_UPDATE_ARG = "--after-update";
+const HANDOVER_MS = 20_000;
 const HEALTH_BODY = `sm64-iwv ${VERSION}`;
 
 // Inside the pkg snapshot, __dirname points at the embedded app directory; the
@@ -40,6 +50,8 @@ const MIME: Record<string, string> = {
 
 // --- HTTP static serving of the embedded viewer ---
 
+let updater: Updater | null = null;
+
 function serveStatic(req: http.IncomingMessage, res: http.ServerResponse): void {
   const url = (req.url ?? "/").split("?")[0];
   if (url === HEALTH_PATH) {
@@ -47,6 +59,7 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse): void 
     res.end(HEALTH_BODY);
     return;
   }
+  if (updater && serveUpdate(updater, req, res)) return;
   // Normalize and refuse anything that escapes the dist directory. (A bare
   // prefix test would also admit a sibling such as "dist-old/".)
   const rel = url === "/" ? "index.html" : url.replace(/^\/+/, "");
@@ -112,6 +125,16 @@ function hang(message: string): Promise<never> {
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
+  if (args.includes(SELF_CHECK_ARG)) {
+    // Getting here took loading everything; the viewer is the other half.
+    try {
+      fs.readFileSync(path.join(distDir, "index.html"));
+      console.log(selfCheckLine(VERSION));
+    } catch {
+      process.exitCode = 1;
+    }
+    return;
+  }
   const noOpen = args.includes("--no-open");
 
   console.log(`SM64 Invisible Wall Viewer v${VERSION}`);
@@ -126,6 +149,13 @@ async function main(): Promise<void> {
   }
   const url = `http://localhost:${port}`;
 
+  if (args.includes(AFTER_UPDATE_ARG)) {
+    console.log("Updated. The page reloads by itself.");
+    const until = Date.now() + HANDOVER_MS;
+    while (Date.now() < until && (await alreadyRunning(port))) {
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
   if (await alreadyRunning(port)) {
     console.log(`Already running at ${url} - opening your browser.`);
     if (!noOpen) openBrowser(url);
@@ -158,7 +188,23 @@ async function main(): Promise<void> {
     console.log('then click "Connect to Project64" in the browser.');
     console.log("");
     console.log("Keep this window open while you use the viewer.");
-    startBridgeSession(wss);
+    const stopBridge = startBridgeSession(wss);
+    const stop = (): void => {
+      updater?.stop();
+      stopBridge();
+    };
+    stopOnExit(stop);
+    if (!__DEV_TOOLS__) {
+      updater = new Updater({
+        version: VERSION,
+        exe: process.execPath,
+        launch: (exe) => startProgram(exe, `--port=${port} --no-open ${AFTER_UPDATE_ARG}`),
+        quit: () => {
+          stop();
+          process.exit(0);
+        },
+      });
+    }
     if (!noOpen) openBrowser(url);
   });
 }

@@ -32,6 +32,6 @@ export default defineConfig(({ command }) => ({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "bridge/src/**/*.test.ts"],
   },
 }));

@@ -13,18 +13,21 @@ export const KIND_COLOR: Record<SurfaceKind, number> = {
 export const ANOMALY_KIND_COLOR: Record<InvisibleWallKind, number> = {
   "exposed-ceiling": 0xff2d6f, // magenta-red — blocked above a ceiling
   "out-of-bounds": 0x36d6e0, // cyan — no geometry below (truncation crack)
+  "leaky-wall": 0xb8f03c, // lime — a wall edge Mario clips into
 };
 
 /** Human-readable labels for the legend/inspector. */
 export const ANOMALY_KIND_LABEL: Record<InvisibleWallKind, string> = {
   "exposed-ceiling": "exposed ceiling",
   "out-of-bounds": "out of bounds",
+  "leaky-wall": "leaky wall edge",
 };
 
 /** Order the anomaly kinds appear in the legend. */
 export const ANOMALY_KINDS: InvisibleWallKind[] = [
   "exposed-ceiling",
   "out-of-bounds",
+  "leaky-wall",
 ];
 
 /** Back-compat single color (used where a kind isn't known). */
