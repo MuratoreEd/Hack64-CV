@@ -29,6 +29,7 @@ const OFF = {
   flags: 0x8c,
   marioDistance: 0x15c,
   drawingDistance: 0x19c,
+  animState: 0xf0,
   collision: 0x218,
   transform: 0x21c,
 };
@@ -41,6 +42,9 @@ const RENDER_HAS_ANIMATION = 0x20;
 const OBJ_ACTIVE = 0x01;
 const OBJ_FAR_AWAY = 0x02;
 const OBJ_IN_OTHER_ROOM = 0x08;
+
+/** geo_switch_anim_state (US): the object's own oAnimState picks the case. */
+const SWITCH_ANIM_STATE = 0x8029db48;
 
 /** oFlags: drawn by its transform rather than its position and angle. */
 const THROW_FROM_TRANSFORM = 1 << 11;
@@ -158,8 +162,14 @@ export function objectPieces(
       case 0x00b: // level of detail: as seen from up close
         if (!showsUpClose(ram.s16(node + 0x14), ram.s16(node + 0x16))) return;
         break;
-      case 0x10c: // switch: the case picked when it was last drawn
-        only = ram.s16(node + 0x1e);
+      case 0x10c: // switch
+        // The node belongs to the model, which every object of its kind
+        // shares: the case it holds is that of whichever was drawn last (the
+        // first one before any was). A ! box's colour is its own to say.
+        if (ram.u32(node + 0x14) === SWITCH_ANIM_STATE) {
+          only = ram.u32(o + OFF.animState) | 0;
+          if (only >= ram.s16(node + 0x1c)) only = 0; // as the game does
+        } else only = ram.s16(node + 0x1e);
         break;
       case 0x015: // translate + rotate
         own = multiply(rotateXyz(vec(node + 0x18), vec(node + 0x1e)), m);

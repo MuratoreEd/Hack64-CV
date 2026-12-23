@@ -4,6 +4,15 @@ Versions follow [semver](https://semver.org/). The version lives in
 `src/version.ts`; `src/version.test.ts` fails if this file, `package.json` or
 `bridge/package.json` disagree with it.
 
+## 1.7.1 — 2026-12-22
+
+### Fixed
+
+- **! boxes had the wrong colour** in the live game view while they were off
+  the game's screen or too far from Mario: all of them looked like wing cap
+  boxes, or like whichever box the game drew last. Each now has its own colour,
+  and other objects that change their look the same way are right too.
+
 ## 1.7.0 — 2026-12-22
 
 ### Added
