@@ -23,7 +23,7 @@ import { ProcessMemory, findProject64Pid, setFineTimers } from "./win32.js";
 import { discoverRom, type RomImage } from "./rom.js";
 import { discoverRdram, type Rdram } from "./rdram.js";
 import { FrameWatch } from "./frameWatch.js";
-import { GameWalls, checkWallsMessage } from "./gameWalls.js";
+import { GameWalls, MAX_QUADS, checkWallsMessage } from "./gameWalls.js";
 import type { BridgeMessage, ClientMessage, ServerMessage, WallsMessage, WallsStatus } from "../../src/net/protocol.js";
 
 /** How often to look for a finished frame while someone is watching. */
@@ -222,6 +222,16 @@ export function startBridgeSession(wss: WebSocketServer): () => void {
         if (msg.type === "walls") {
           const m = checkWallsMessage(msg);
           if (m) setWalls(ws, m);
+          else {
+            // Never quietly: the viewer would go on showing the last answer.
+            console.warn("In-game walls: refused a list of walls (malformed, or too long).");
+            setWalls(ws, { type: "walls", on: false, level: 0, area: 0, groups: [] });
+            send(ws, {
+              ...WALLS_OFF,
+              state: "failed",
+              detail: `the list of walls is malformed, or has over ${MAX_QUADS.toLocaleString("en-US")} pieces`,
+            });
+          }
           return;
         }
         if (!attached) return; // the viewer gets data once Project64 is back

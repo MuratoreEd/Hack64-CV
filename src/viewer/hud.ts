@@ -712,7 +712,12 @@ export function createHud(
   inGameLine.className = "hint object-walls";
   inGameLine.style.display = "none";
   hud.appendChild(inGameLine);
+  let inGameStatus: WallsStatus | null = null;
+  /** The level's walls are still being worked out: a large one takes a while,
+   * and "no walls here" would be wrong. */
+  let probeBusy = false;
   const showInGameLine = (status: WallsStatus): void => {
+    inGameStatus = status;
     const on = inGameCheckbox.checked;
     inGameLine.style.display = on ? "" : "none";
     if (!on) return;
@@ -727,7 +732,9 @@ export function createHud(
           : `Drawing all ${total} pieces.`
         : state === "searching"
           ? "Looking for memory the game doesn't use…"
-          : "On. No walls to draw here right now.";
+          : probeBusy
+            ? "On. Still working out this level's walls; they show up once that's done."
+            : "On. No walls to draw here right now.";
     inGameLine.textContent = `${now} A savestate made while this is on keeps the walls in it.`;
   };
   inGameCheckbox.addEventListener("change", () => {
@@ -990,7 +997,10 @@ export function createHud(
       inGameLabel.style.display = status ? "" : "none";
       if (status?.state === "off") inGameCheckbox.checked = false;
       if (status) showInGameLine(status);
-      else inGameLine.style.display = "none";
+      else {
+        inGameStatus = null;
+        inGameLine.style.display = "none";
+      }
     },
     setObjectWalls(state, rom) {
       let text = "";
@@ -1202,6 +1212,10 @@ export function createHud(
     setProbeBusy(busy, text) {
       probing.style.display = busy ? "" : "none";
       probing.textContent = text ?? "Probing invisible walls…";
+      if (busy !== probeBusy) {
+        probeBusy = busy;
+        if (inGameStatus) showInGameLine(inGameStatus);
+      }
     },
     setProfile(info) {
       if (!info.known) {

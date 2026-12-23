@@ -4,7 +4,7 @@ Versions follow [semver](https://semver.org/). The version lives in
 `src/version.ts`; `src/version.test.ts` fails if this file, `package.json` or
 `bridge/package.json` disagree with it.
 
-## 1.6.0 — unreleased
+## 1.6.0 — 2026-12-22
 
 ### Added
 
@@ -18,6 +18,13 @@ Versions follow [semver](https://semver.org/). The version lives in
   - Settings made in the browser (which lists are open, the update check) start
     over in the window.
   - What the command prompt used to say is in `%LOCALAPPDATA%\Hack64CV\log.txt`.
+
+### Fixed
+
+- **Show walls in game** drew nothing in very large levels, and said there were
+  no walls: a list of more than 60,000 pieces was dropped without a word. The
+  limit is now a million, and going over it is reported. While a level's walls
+  are still being worked out, the panel says that instead of "No walls".
 
 ## 1.5.0 — 2026-12-22
 
