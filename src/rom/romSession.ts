@@ -40,7 +40,7 @@ import type { AreaDisplayList } from "../gfx/graph";
 import { computedSineTable, readSineTable, rotateZxyAndTranslate } from "../objects/objectCollision";
 
 /** Vanilla level number -> course number (gLevelToCourseNumTable) and name.
- * Course 0 = not a course (castle, Bowser fights, ending). */
+ * Course 0 = not a course (castle, Bowser fights). */
 const LEVELS: Record<number, [number, string]> = {
   4: [5, "Big Boo's Haunt"],
   5: [4, "Cool, Cool Mountain"],
@@ -63,7 +63,7 @@ const LEVELS: Record<number, [number, string]> = {
   22: [7, "Lethal Lava Land"],
   23: [9, "Dire, Dire Docks"],
   24: [2, "Whomp's Fortress"],
-  25: [0, "Ending"],
+  25: [25, "Ending"], // a course to the game, and hacks build levels here
   26: [0, "Castle Courtyard"],
   27: [19, "Peach's Secret Slide"],
   28: [20, "Cavern of the Metal Cap"],

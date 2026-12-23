@@ -1,5 +1,9 @@
 // Entry point: render a demo scene offline, and swap to live collision data
 // from Project64 when the user connects to the bridge.
+import { changedRomName } from "./net/romFile";
+import { exeOpensRoms, openThroughExe, saveThroughExe } from "./viewer/romFile";
+import { TextureEdits } from "./rom/textureEdit";
+import type { TextureEditor } from "./viewer/texturePanel";
 import "./style.css";
 import { Viewer } from "./viewer/viewer";
 import { dangerAlert, dangersNear } from "./objects/enemies";
@@ -104,6 +108,10 @@ viewer.setSurfaces(demoScene());
 // the running game. Declared up here: the HUD and the live client's handlers
 // consult it from the start.
 let romInfo: RomInfo | null = null;
+/** The textures replaced in it. */
+let romEdits: TextureEdits | null = null;
+/** What the exe knows it by, when it was opened through the exe. */
+let romFileId: number | null = null;
 let romView: { level: number; area: number; act: number } | null = null;
 let romLoad: RomAreaLoad | null = null;
 /** The stage last browsed, to come back to from live. */
@@ -128,7 +136,15 @@ const hud = createHud(app, viewer, {
   onCaptureLabel: __DEV_TOOLS__ ? captureLabel : undefined,
   onJumpToMario: jumpToMario,
   onJump: (pos) => viewer.jumpTo(toScene(pos)),
-  onLoadRom: (file) => void loadRomFile(file),
+  onLoadRom: (file) => void file.arrayBuffer().then((bytes) => loadRomFile(file.name, bytes, null)),
+  onOpenRom: () => {
+    if (!exeOpensRoms()) return false;
+    openThroughExe().then(
+      (rom) => rom && loadRomFile(rom.name, rom.bytes, rom.id),
+      (err: Error) => hud.setRomError(`Couldn't open the ROM: ${err.message}`),
+    );
+    return true;
+  },
   onBrowseRom: browseRom,
   onRomSelect: (level, area, act) => showRomStage(level, area, act),
   onObjectCollision: (on) => {
@@ -1705,15 +1721,18 @@ const client = new LiveClient(bridgeUrl, {
  * stay unique, and don't pass for the game's. */
 const ROM_POOL_BASE = 0x80400000;
 
-async function loadRomFile(file: File): Promise<void> {
+function loadRomFile(fileName: string, bytes: ArrayBuffer, id: number | null): void {
+  if (romEdits?.unsaved && !confirm("The textures you replaced haven't been saved. Open another ROM without them?")) return;
   let info: RomInfo;
   try {
-    info = openRom(new Uint8Array(await file.arrayBuffer()), file.name);
+    info = openRom(new Uint8Array(bytes), fileName);
   } catch (err) {
-    hud.setRomError(`Couldn't open ${file.name}: ${(err as Error).message}`);
+    hud.setRomError(`Couldn't open ${fileName}: ${(err as Error).message}`);
     return;
   }
   romInfo = info;
+  romEdits = new TextureEdits(info.rom);
+  romFileId = id;
   debug.rom = info;
   browseRom();
 }
@@ -1792,7 +1811,7 @@ function showRomStage(level: number, area: number | null, act: number): void {
     }
     viewer.setLevelModel(model);
     hud.setTexturedAvailable(model !== null);
-    hud.setLevelTextures(model);
+    hud.setLevelTextures(model, textureEditor(load));
     hud.setSkyboxAvailable(model?.skybox != null);
     hud.setFogAvailable(model?.fog != null);
     hud.setModelObjects(model?.source.objects?.count ?? 0);
@@ -1815,6 +1834,50 @@ function showRomStage(level: number, area: number | null, act: number): void {
   syncRomPanel();
   debug.romLoad = load;
 }
+
+/** Replacing textures in the open ROM, from the level on screen. */
+function textureEditor(load: RomAreaLoad): TextureEditor | null {
+  const info = romInfo;
+  const edits = romEdits;
+  const id = romFileId;
+  if (!info || !edits || !load.source) return null;
+  return {
+    edits,
+    segments: load.source.segments,
+    refresh: () => {
+      if (!romView) return;
+      romModelFor = "";
+      showRomStage(romView.level, romView.area, romView.act);
+    },
+    save: async () => {
+      const rom = new Blob([info.rom as Uint8Array<ArrayBuffer>]);
+      if (id !== null) {
+        // Before it is written: a change made meanwhile isn't in it.
+        edits.unsaved = false;
+        try {
+          return `Saved as ${await saveThroughExe(id, rom)}, next to the original`;
+        } catch (err) {
+          edits.unsaved = true;
+          throw err;
+        }
+      }
+      // In a browser, where the ROM's folder isn't known.
+      const name = changedRomName(info.fileName);
+      const url = URL.createObjectURL(rom);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      edits.unsaved = false;
+      return `Downloaded as ${name}`;
+    },
+  };
+}
+
+window.addEventListener("beforeunload", (e) => {
+  if (romEdits?.unsaved) e.preventDefault();
+});
 
 /** The ROM's collision for the stage on screen, parsed under the engine in
  * force (the wall threshold decides which surfaces are walls). */

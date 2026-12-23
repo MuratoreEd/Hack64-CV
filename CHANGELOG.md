@@ -4,6 +4,28 @@ Versions follow [semver](https://semver.org/). The version lives in
 `src/version.ts`; `src/version.test.ts` fails if this file, `package.json` or
 `bridge/package.json` disagree with it.
 
+## 1.11.0 — 2026-12-23
+
+### Added
+
+- **Replace textures in a ROM.** Open a ROM, pick a texture under **Textures**,
+  click **Replace…** and choose any picture. It shows in the level at once.
+  **Save changed ROM** saves a new file next to the one you opened, which stays
+  as it is. Saving again updates the new file.
+  - **Crop** or **Stretch** a picture that has another shape; switch between them
+    to compare.
+  - Copies of the texture elsewhere in the ROM can change along with it.
+  - Not yet for textures stored compressed (all of the original game's), ones
+    with a color palette, or those of objects and the sky.
+- **Pictures split over several textures are put back together.** Hacks do this
+  for a sharper picture. The Textures panel shows them in one piece, to
+  download or replace: a new picture is cut up the way the old one was.
+
+### Fixed
+
+- A level that a hack put in the place of the ending is listed under its own name
+  instead of "Ending".
+
 ## 1.10.0 — 2026-12-23
 
 ### Added

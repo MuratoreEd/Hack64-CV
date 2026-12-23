@@ -923,6 +923,47 @@ canvas {
 .tex-panel .tex-bar button:hover {
   background: #1d4ed8;
 }
+.tex-panel .tex-meta button.plain,
+.tex-panel .tex-meta .segmented button {
+  background: #2a2e3a;
+  color: #c2c6d2;
+}
+.tex-panel .tex-meta > button {
+  margin-right: 6px;
+}
+.tex-panel .tex-meta .segmented {
+  width: 150px;
+  margin-top: 8px;
+}
+.tex-panel .tex-meta .segmented button {
+  margin-top: 0;
+}
+.tex-panel .tex-meta .segmented button[aria-pressed="true"] {
+  background: #3b4152;
+  color: #e6e8ee;
+}
+.tex-panel .tex-copies {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  cursor: pointer;
+}
+.tex-panel .tex-hint {
+  margin-top: 6px;
+  color: #6b7080;
+}
+.tex-panel .tex-said {
+  margin-top: 6px;
+  color: #4ade80;
+}
+.tex-panel .tex-said.bad {
+  color: #fbbf24;
+}
+.tex-panel .tex-bar button.tex-save {
+  background: #2563eb;
+  color: #fff;
+}
 .tex-panel .tex-bar {
   display: flex;
   align-items: center;

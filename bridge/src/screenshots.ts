@@ -92,16 +92,20 @@ export class Screenshots {
   }
 }
 
-function readBody(req: http.IncomingMessage): Promise<Buffer> {
+export function readBody(
+  req: http.IncomingMessage,
+  max = MAX_BYTES,
+  tooLarge = "the picture is too large",
+): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const parts: Buffer[] = [];
     let size = 0;
     req.on("data", (part: Buffer) => {
       size += part.length;
-      if (size <= MAX_BYTES) parts.push(part);
+      if (size <= max) parts.push(part);
       else {
         parts.length = 0;
-        reject(new Error("the picture is too large"));
+        reject(new Error(tooLarge));
       }
     });
     req.on("end", () => resolve(Buffer.concat(parts)));
