@@ -21,6 +21,15 @@ Versions follow [semver](https://semver.org/). The version lives in
   - A savestate made while it is on keeps the walls in it. To get them out,
     load it and switch this on and off again.
   - Needs Memory Size set to 8 MB in Project64.
+- **Updates itself.** `Hack64CV.exe` asks GitHub for the newest release when
+  the viewer opens and, if there is one, offers it at the top of the panel with
+  its release notes. "Update" downloads it, checks it against GitHub's
+  checksum, tries it out, puts it in place and restarts; the page reloads and
+  reconnects by itself. Nothing is installed without that click.
+  - The version you had stays next to it as `Hack64CV-previous.exe`.
+  - "Check for updates" at the bottom of the panel turns it off; the tool then
+    never contacts the internet.
+  - Versions before 1.5.0 can't do this: download this one by hand.
 
 ## 1.4.0 — 2026-12-22
 

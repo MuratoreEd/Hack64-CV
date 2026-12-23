@@ -71,6 +71,7 @@ await build({
   format: "cjs",
   target: "node24",
   external: ["koffi"],
+  define: { __DEV_TOOLS__: JSON.stringify(!release) },
   logLevel: "info",
 });
 

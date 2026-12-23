@@ -17,6 +17,7 @@ import type { ProbeResult, InvisibleWallKind } from "../probe/invisibleWalls";
 import { APP_VERSION } from "../version";
 import { createInfoPanel, type InfoTopic } from "./infoPanel";
 import { createTexturePanel } from "./texturePanel";
+import { createUpdatePanel } from "./updatePanel";
 import type { LevelModel } from "../gfx/level";
 
 const swatchHex = (c: number): string => "#" + c.toString(16).padStart(6, "0");
@@ -246,6 +247,11 @@ export function createHud(
   });
   title.appendChild(guideBtn);
   hud.appendChild(title);
+
+  // Only a public release updates itself (see bridge/src/standalone.ts).
+  let live = false;
+  const updates = __DEV_TOOLS__ ? null : createUpdatePanel(() => live);
+  if (updates) hud.appendChild(updates.notice);
 
   const connectBtn = document.createElement("button");
   connectBtn.textContent = "Connect to Project64";
@@ -954,12 +960,14 @@ export function createHud(
     "M jump to Mario · H hide the UI for screenshots";
   hint.style.whiteSpace = "pre-line";
   hud.appendChild(hint);
+  if (updates) hud.appendChild(updates.setting);
 
   container.appendChild(hud);
   container.appendChild(shotNote);
 
   return {
     setStatus(text, connected, active = connected) {
+      live = active;
       status.textContent = text;
       status.className = "status" + (connected ? " connected" : "");
       connectBtn.textContent = active ? "Disconnect" : "Connect to Project64";

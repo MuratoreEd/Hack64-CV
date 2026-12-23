@@ -3,6 +3,7 @@
 import "./style.css";
 import { Viewer } from "./viewer/viewer";
 import { createHud } from "./viewer/hud";
+import { takeReconnect } from "./viewer/updatePanel";
 import { demoScene } from "./collision/synthetic";
 import { SpatialPartition } from "./collision/partition";
 import {
@@ -1918,3 +1919,6 @@ function leaveRom(): void {
   syncCollectibles();
   syncRomPanel();
 }
+
+// The exe updated itself under a page that was connected: carry on.
+if (!__DEV_TOOLS__ && takeReconnect()) client.connect();

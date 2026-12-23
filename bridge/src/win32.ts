@@ -147,6 +147,19 @@ export function setFineTimers(on: boolean): void {
   else timeEndPeriod(1);
 }
 
+const shell32 = koffi.load("shell32.dll");
+const ShellExecuteW = shell32.func(
+  "intptr_t ShellExecuteW(void *hwnd, str16 op, str16 file, str16 params, str16 dir, int show)",
+);
+
+/** Start a program as a double-click would: in a window of its own, and
+ * outliving this one. (Through child_process, pkg would have the child take
+ * its first argument for a script to run.) False = it didn't start. */
+export function startProgram(exe: string, args: string): boolean {
+  const dir = exe.slice(0, exe.lastIndexOf("\\") + 1);
+  return Number(ShellExecuteW(null, "open", exe, args, dir, 1 /* SW_SHOWNORMAL */)) > 32;
+}
+
 /** PID of the first running process whose executable name matches, or null.
  * A Toolhelp32 snapshot is a few milliseconds; the PowerShell pipeline this
  * replaced took the better part of a second and blocked the exe's event loop
