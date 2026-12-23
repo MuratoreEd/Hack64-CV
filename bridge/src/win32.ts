@@ -160,6 +160,21 @@ export function startProgram(exe: string, args: string): boolean {
   return Number(ShellExecuteW(null, "open", exe, args, dir, 1 /* SW_SHOWNORMAL */)) > 32;
 }
 
+const GetCurrentProcess = kernel32.func("intptr_t GetCurrentProcess()");
+const TerminateProcess = kernel32.func("int TerminateProcess(intptr_t process, uint32 code)");
+
+/** End this program at once. Not process.exit: koffi's own clean-up crashes in
+ * a program without a console, which Windows then records as a failure. */
+export function endProcess(code: number): never {
+  TerminateProcess(GetCurrentProcess(), code);
+  process.exit(code); // (never gets here)
+}
+
+/** Open a web address in the user's browser. */
+export function openLink(url: string): void {
+  if (/^https?:\/\//i.test(url)) ShellExecuteW(null, "open", url, null, null, 1);
+}
+
 /** PID of the first running process whose executable name matches, or null.
  * A Toolhelp32 snapshot is a few milliseconds; the PowerShell pipeline this
  * replaced took the better part of a second and blocked the exe's event loop

@@ -40,14 +40,21 @@ every wall reproduces on its own and gets drawn exactly where the game would sto
 
 1. Download **`Hack64CV.exe`** from the
    [latest release](../../releases/latest).
-2. Double-click it. Your browser opens the viewer.
+2. Double-click it. The viewer opens in a window of its own; right-click its
+   taskbar button to pin it.
 3. Start **[Project64](https://www.pj64-emu.com/)** (Luna's PJ64 v3.x is the
    tested build) with a **US** SM64 ROM, enter a level, and click
    **"Connect to Project64"** in the viewer.
 
 That's it — no Node, no terminal. The exe waits for Project64 if it isn't up
 yet, and re-attaches by itself if you close and reopen the emulator. Launching
-the exe twice just reopens the browser tab.
+the exe twice just brings its window back up, and closing the window ends it.
+
+The window uses the WebView2 that comes with Windows. On a PC without it, or if
+you start the exe with `--browser`, the viewer opens in your browser instead.
+Either way it can also be opened in a browser at <http://localhost:8081> while the
+tool is running. Its settings and the log of the last run (`log.txt`) are kept in
+`%LOCALAPPDATA%\Hack64CV`.
 
 **Updates:** from 1.5.0 on, the viewer tells you when there is a newer release,
 and its **Update** button installs it and restarts the tool. The version you had
@@ -111,7 +118,7 @@ creates. It rebuilds `dist-exe\InvisibleWallViewer.exe` first if any of the code
 it's built from changed since the last build, stops an older copy that's still
 running (and the dev bridge, which needs the same port), then starts the exe.
 Options, from a terminal:
-`.\run-exe.ps1 -Rebuild` forces a rebuild, `-NoOpen` skips opening the browser,
+`.\run-exe.ps1 -Rebuild` forces a rebuild, `-NoOpen` shows no window,
 `-Port 8082` serves somewhere else.
 
 ### Running it manually

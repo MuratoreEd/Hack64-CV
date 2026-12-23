@@ -14,7 +14,8 @@ import {
 
 /** "0": never contact GitHub. */
 const CHECK_KEY = "hack64cv.updateCheck";
-/** Set across the reload that follows an update: connect to the game again. */
+/** When an update restarted the viewer while it was connected: the page that
+ * comes back, in a new window or this one, connects again. */
 const RECONNECT_KEY = "hack64cv.reconnect";
 const POLL_MS = 400;
 /** How long the new version may take to come up. */
@@ -45,13 +46,12 @@ export function updateNotice(
   }
 }
 
-/** Did this page just replace itself after an update, while connected? Answers
- * true once. */
+/** Is this the first page after an update that interrupted a connection? */
 export function takeReconnect(): boolean {
   try {
-    const was = sessionStorage.getItem(RECONNECT_KEY) === "1";
-    sessionStorage.removeItem(RECONNECT_KEY);
-    return was;
+    const at = Number(localStorage.getItem(RECONNECT_KEY));
+    localStorage.removeItem(RECONNECT_KEY);
+    return Date.now() - at < 2 * RESTART_MS;
   } catch {
     return false;
   }
@@ -123,6 +123,12 @@ export function createUpdatePanel(isLive: () => boolean): {
 
   /** The exe is being replaced: load the new one's page once it is up. */
   const awaitRestart = async (version: string): Promise<void> => {
+    // Now: in the app's own window this page goes away with the old version.
+    try {
+      if (isLive()) localStorage.setItem(RECONNECT_KEY, String(Date.now()));
+    } catch {
+      // no storage: the user connects by hand
+    }
     const until = Date.now() + RESTART_MS;
     while (Date.now() < until) {
       await sleep(POLL_MS);
@@ -131,11 +137,6 @@ export function createUpdatePanel(isLive: () => boolean): {
         if (body.trim() !== `sm64-iwv ${version}`) continue; // the old one, on its way out
       } catch {
         continue;
-      }
-      try {
-        if (isLive()) sessionStorage.setItem(RECONNECT_KEY, "1");
-      } catch {
-        // no storage: the user connects by hand
       }
       location.reload();
       return;

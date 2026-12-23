@@ -17,12 +17,17 @@
 //   node_modules/koffi/build/koffi/win32_x64/koffi.node
 // pkg embeds dist/ + koffi as assets; its runtime extracts the .node to a temp
 // dir before dlopen (native modules can't load from the snapshot directly).
+//
+// The exe gets its own icon and name and opens no console (brandExe.mjs); its
+// window is bridge/src/appWindow.ts.
 
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import pkgFetch from "@yao-pkg/pkg-fetch";
+import { setIdentity, setWindowed } from "./brandExe.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const stage = path.join(root, "build-exe", "app");
@@ -108,12 +113,25 @@ fs.writeFileSync(
   ),
 );
 
+step("icon and name");
+const [nodeRange, platform, arch] = TARGET.split("-");
+const base = path.join(root, "build-exe", "node.exe");
+fs.copyFileSync(await pkgFetch.need({ nodeRange, platform, arch }), base);
+setIdentity(base, {
+  icon: path.join(root, "assets", release ? "icon.ico" : "icon-dev.ico"),
+  name: release ? "Hack64 CV" : "Dev64CV",
+  version,
+  file: path.basename(outExe),
+});
+
 step(`pack exe (${TARGET})`);
 fs.mkdirSync(path.dirname(outExe), { recursive: true });
 execSync(`npx pkg . --target ${TARGET} --output "${outExe}"`, {
   cwd: stage,
   stdio: "inherit",
+  env: { ...process.env, PKG_NODE_PATH: base },
 });
+setWindowed(outExe);
 
 step("done");
 const mb = (fs.statSync(outExe).size / 1024 / 1024).toFixed(1);
