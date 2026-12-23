@@ -4,6 +4,28 @@ Versions follow [semver](https://semver.org/). The version lives in
 `src/version.ts`; `src/version.test.ts` fails if this file, `package.json` or
 `bridge/package.json` disagree with it.
 
+## 1.6.0 — 2026-12-22
+
+### Added
+
+- **An app of its own.** The viewer opens in its own window, with its own icon,
+  instead of a command prompt and a browser tab, so it can be pinned to the
+  taskbar. Closing the window ends it; starting it again brings the window back
+  up. It remembers its size and place.
+  - The window is drawn by the WebView2 that is part of Windows, so the
+    download is as big as before. Without WebView2, or with `--browser`, the
+    viewer opens in the browser as it used to.
+  - Settings made in the browser (which lists are open, the update check) start
+    over in the window.
+  - What the command prompt used to say is in `%LOCALAPPDATA%\Hack64CV\log.txt`.
+
+### Fixed
+
+- **Show walls in game** drew nothing in very large levels, and said there were
+  no walls: a list of more than 60,000 pieces was dropped without a word. The
+  limit is now a million, and going over it is reported. While a level's walls
+  are still being worked out, the panel says that instead of "No walls".
+
 ## 1.5.0 — 2026-12-22
 
 ### Added

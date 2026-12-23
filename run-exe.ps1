@@ -1,11 +1,11 @@
 # Runs the packaged viewer (dist-exe\InvisibleWallViewer.exe) for testing.
 # If any code the exe is built from changed since the last build, the exe is
 # rebuilt first (seconds to a minute), so this always runs the current code. Then it
-# starts the exe, which opens the viewer in your browser.
+# starts the exe, which opens the viewer in its window.
 #
 #   run-exe.cmd                      double-click (or the desktop shortcut)
 #   .\run-exe.ps1 -Rebuild           rebuild even if nothing changed
-#   .\run-exe.ps1 -NoOpen            don't open the browser
+#   .\run-exe.ps1 -NoOpen            don't open the window
 #   .\run-exe.ps1 -Port 8082         serve on another port
 #
 # Keep this file ASCII: Windows PowerShell 5.1 reads a script without a BOM in
@@ -72,8 +72,8 @@ if ($reason) {
 }
 
 # The dev bridge (start.cmd) listens on the same port and the exe can't share
-# it. Our own exe holding the port is fine: starting it again just reopens the
-# browser. (No -State filter: a listener wedged on a dead emulator can be
+# it. Our own exe holding the port is fine: starting it again just brings its
+# window up. (No -State filter: a listener wedged on a dead emulator can be
 # missed by -State Listen.)
 $owners = Get-NetTCPConnection -LocalPort $Port -ErrorAction SilentlyContinue |
   Select-Object -ExpandProperty OwningProcess -Unique

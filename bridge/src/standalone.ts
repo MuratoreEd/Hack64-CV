@@ -3,8 +3,10 @@
 //   2. runs the WebSocket bridge on the SAME port (session.ts — which waits
 //      for Project64 instead of crashing when it isn't up yet, and re-attaches
 //      automatically when the emulator is closed and reopened),
-//   3. opens the viewer in the default browser (unless --no-open),
-//   4. if another instance is already serving, just opens the browser,
+//   3. shows the viewer in a window of its own (appWindow.ts), and ends when
+//      that is closed; in the browser where Windows has no WebView2, or with
+//      --browser; not at all with --no-open,
+//   4. if another instance is already serving, just brings that one up,
 //   5. in a public release, updates itself when told to (update.ts).
 //
 // Dev never uses this file (start.cmd runs index.ts + Vite); it exists for
@@ -12,14 +14,17 @@
 
 import http from "node:http";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { format } from "node:util";
 import { spawn } from "node:child_process";
 import { WebSocketServer } from "ws";
 import { LOOPBACK_HOST, verifyClient } from "./wsGuard.js";
 import { startBridgeSession, stopOnExit } from "./session.js";
 import { parsePort } from "./args.js";
+import { NO_WEBVIEW, allowForeground, messageBox, runWindow, showExisting } from "./appWindow.js";
 import { SELF_CHECK_ARG, Updater, selfCheckLine, serveUpdate } from "./update.js";
-import { startProgram } from "./win32.js";
+import { endProcess, openLink, startProgram } from "./win32.js";
 import { HEALTH_PATH } from "../../src/net/update.js";
 import { APP_VERSION as VERSION } from "../../src/version.js";
 
@@ -31,6 +36,18 @@ const DEFAULT_PORT = 8081;
 /** Started by the version it replaces, which is about to end. */
 const AFTER_UPDATE_ARG = "--after-update";
 const HANDOVER_MS = 20_000;
+/** Use the default browser instead of a window. */
+const BROWSER_ARG = "--browser";
+/** This process is the window of another one (appWindow.ts). */
+const WINDOW_ARG = "--window";
+const OWNER_ARG = "--owner=";
+
+const APP_NAME = __DEV_TOOLS__ ? "Dev64CV" : "Hack64 CV";
+/** The window's place, the page's settings and the log of the last run. */
+const dataDir = path.join(
+  process.env.LOCALAPPDATA ?? os.tmpdir(),
+  __DEV_TOOLS__ ? "Dev64CV" : "Hack64CV",
+);
 const HEALTH_BODY = `sm64-iwv ${VERSION}`;
 
 // Inside the pkg snapshot, __dirname points at the embedded app directory; the
@@ -90,37 +107,90 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse): void 
 
 // --- Startup ---
 
-function openBrowser(url: string): void {
-  // Quoted verbatim: `start` takes the first quoted argument as a window title
-  // (hence the empty ""), and the URL itself is quoted so a query string can
-  // never be split or misread by cmd.
-  spawn("cmd", ["/c", `start "" "${url}"`], {
-    detached: true,
-    stdio: "ignore",
-    windowsVerbatimArguments: true,
-  }).unref();
+/** There is no console to read what is going on in: keep it in a file. */
+function startLog(): void {
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    const fd = fs.openSync(path.join(dataDir, "log.txt"), "w");
+    for (const name of ["log", "warn", "error"] as const) {
+      const print = console[name];
+      console[name] = (...args: unknown[]) => {
+        print(...args);
+        try {
+          fs.writeSync(fd, `${new Date().toTimeString().slice(0, 8)}  ${format(...args)}\n`);
+        } catch {
+          // disk full: go on without
+        }
+      };
+    }
+  } catch {
+    // no log, then
+  }
+}
+
+/** Show the viewer; `closed` when the user is done with it. */
+function show(port: number, inBrowser: boolean, closed: () => void): void {
+  const child = (args: string[], done: (code: number | null) => void): void => {
+    // The script first: that is how pkg has the exe start as itself again.
+    const p = spawn(process.execPath, [__filename, WINDOW_ARG, `--port=${port}`, `${OWNER_ARG}${process.pid}`, ...args], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    p.stdout.on("data", (text) => console.log(String(text).trimEnd()));
+    p.on("error", () => done(NO_WEBVIEW));
+    p.on("exit", done);
+  };
+  const browser = (): void => {
+    openLink(`http://localhost:${port}`);
+    child([BROWSER_ARG], closed);
+  };
+  if (inBrowser) return browser();
+  allowForeground();
+  child([], (code) => (code === NO_WEBVIEW ? browser() : closed()));
+}
+
+/** The window process: ends with the window. */
+function windowProcess(args: string[], port: number): never {
+  if (args.includes(BROWSER_ARG)) {
+    messageBox(APP_NAME, `${APP_NAME} is running in your browser, at http://localhost:${port}\n\nPress OK to close it.`);
+    endProcess(0);
+  }
+  const owner = Number(args.find((a) => a.startsWith(OWNER_ARG))?.slice(OWNER_ARG.length));
+  fs.mkdirSync(dataDir, { recursive: true });
+  endProcess(runWindow({ title: APP_NAME, port, dataDir, owner }));
 }
 
 /** Is another instance of us already serving on this port? Asked of the
  * address we actually bind (not "localhost", which may resolve to ::1 first
  * and cost the full timeout before falling back). */
-async function alreadyRunning(port: number): Promise<boolean> {
-  try {
-    const res = await fetch(`http://${LOOPBACK_HOST}:${port}${HEALTH_PATH}`, {
-      signal: AbortSignal.timeout(1500),
+function alreadyRunning(port: number): Promise<boolean> {
+  // (node:http, not fetch: ending the program soon after a fetch that got no
+  // answer crashes Node on Windows.)
+  return new Promise((resolve) => {
+    const req = http.get({ host: LOOPBACK_HOST, port, path: HEALTH_PATH, timeout: 1500, agent: false }, (res) => {
+      let text = "";
+      res.on("data", (d) => (text += d));
+      res.on("end", () => resolve(text.startsWith("sm64-iwv")));
+      res.on("error", () => resolve(false));
     });
-    return (await res.text()).startsWith("sm64-iwv");
-  } catch {
-    return false;
-  }
+    req.on("timeout", () => req.destroy());
+    req.on("error", () => resolve(false));
+    req.on("close", () => resolve(false));
+  });
 }
 
-/** Keep the console window alive so a double-clicking user can read the error. */
-function hang(message: string): Promise<never> {
-  console.log("");
-  console.log(message);
-  console.log("Close this window when you're done.");
-  return new Promise<never>(() => {});
+/** Take the walls out of the game and close up; set once there is a bridge. */
+let stopAll = (): void => {};
+
+/** End with an explanation: the program has no console to print it to. */
+function die(message: string): never {
+  console.error(message);
+  try {
+    stopAll();
+  } catch {
+    // that may be what went wrong
+  }
+  if (!process.argv.includes("--no-open")) messageBox(APP_NAME, message, true);
+  endProcess(1);
 }
 
 async function main(): Promise<void> {
@@ -135,31 +205,30 @@ async function main(): Promise<void> {
     }
     return;
   }
-  const noOpen = args.includes("--no-open");
-
-  console.log(`SM64 Invisible Wall Viewer v${VERSION}`);
-  console.log("----------------------------------------");
+  const afterUpdate = args.includes(AFTER_UPDATE_ARG);
+  // (1.5.0, which had a console window instead, starts us with both.)
+  const noOpen = args.includes("--no-open") && !afterUpdate;
+  const inBrowser = args.includes(BROWSER_ARG);
 
   let port: number;
   try {
     port = parsePort(args, DEFAULT_PORT);
   } catch (err) {
-    await hang((err as Error).message);
-    return;
+    die((err as Error).message);
   }
+  if (args.includes(WINDOW_ARG)) windowProcess(args, port);
   const url = `http://localhost:${port}`;
 
-  if (args.includes(AFTER_UPDATE_ARG)) {
-    console.log("Updated. The page reloads by itself.");
+  if (afterUpdate) {
     const until = Date.now() + HANDOVER_MS;
     while (Date.now() < until && (await alreadyRunning(port))) {
       await new Promise((r) => setTimeout(r, 200));
     }
   }
   if (await alreadyRunning(port)) {
-    console.log(`Already running at ${url} - opening your browser.`);
-    if (!noOpen) openBrowser(url);
-    return;
+    console.log(`Already running at ${url}.`);
+    if (!noOpen && (inBrowser || !showExisting(port))) openLink(url);
+    endProcess(0);
   }
 
   const server = http.createServer(serveStatic);
@@ -170,49 +239,43 @@ async function main(): Promise<void> {
   wss.on("error", () => {});
 
   server.on("error", (err: NodeJS.ErrnoException) => {
-    if (err.code === "EADDRINUSE") {
-      void hang(
-        `Port ${port} is taken by another program. Close it and relaunch, ` +
-          `or run this exe with --port=8082`,
-      );
-    } else {
-      void hang(`Server error: ${err.message}`);
-    }
+    die(
+      err.code === "EADDRINUSE"
+        ? `Port ${port} is taken by another program. Close it and start this again, or start this with --port=8082.`
+        : `Server error: ${err.message}`,
+    );
   });
 
   // Loopback only — the viewer and the emulator are both on this machine, and
   // the bridge hands out the emulator's entire address space.
   server.listen(port, LOOPBACK_HOST, () => {
-    console.log(`Viewer running at ${url}`);
-    console.log("Start Project64 with a US SM64 ROM and enter a level,");
-    console.log('then click "Connect to Project64" in the browser.');
-    console.log("");
-    console.log("Keep this window open while you use the viewer.");
+    startLog();
+    console.log(`${APP_NAME} v${VERSION} running at ${url}`);
     const stopBridge = startBridgeSession(wss);
     const stop = (): void => {
       updater?.stop();
       stopBridge();
     };
+    const quit = (): void => {
+      stop();
+      endProcess(0);
+    };
+    stopAll = stop;
     stopOnExit(stop);
     if (!__DEV_TOOLS__) {
       updater = new Updater({
         version: VERSION,
         exe: process.execPath,
-        launch: (exe) => startProgram(exe, `--port=${port} --no-open ${AFTER_UPDATE_ARG}`),
-        quit: () => {
-          stop();
-          process.exit(0);
-        },
+        launch: (exe) => startProgram(exe, `--port=${port} ${AFTER_UPDATE_ARG}${inBrowser ? ` ${BROWSER_ARG}` : ""}`),
+        quit,
       });
     }
-    if (!noOpen) openBrowser(url);
+    if (!noOpen) show(port, inBrowser, quit);
   });
 }
 
-// A double-clicked console window closes the instant the process dies, taking
-// the reason with it: say what happened and stay open instead.
 process.on("uncaughtException", (err) => {
-  void hang(`Unexpected error: ${err.stack ?? err.message}`);
+  die(`Unexpected error: ${err.stack ?? err.message}`);
 });
 
 void main();

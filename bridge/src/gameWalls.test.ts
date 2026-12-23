@@ -358,9 +358,26 @@ describe("the walls' display list", () => {
     const m = walls(0, { groups: [{ color: 1, quads: [...quad(300), ...long] }] });
     expect(nearestQuads(m, [0, 0, 50], 1)[0][0]).toEqual(long);
   });
+
+  it("picks the nearest across colours, nearest first, ties within the budget", () => {
+    const m = walls(0, {
+      groups: [
+        { color: 1, quads: [quad(500), quad(20), quad(20)].flat() },
+        { color: 2, quads: [quad(0), quad(20), quad(900)].flat() },
+      ],
+    });
+    expect(nearestQuads(m, [0, 0, 0], 3)).toEqual([[quad(0), 2], [quad(20), 1], [quad(20), 1]]);
+    expect(nearestQuads(m, [0, 0, 0], 10)).toHaveLength(6);
+  });
 });
 
 describe("checkWallsMessage", () => {
+  it("takes the walls of a very large level", () => {
+    // Treated as malformed once, so nothing was drawn: a level with 177,479.
+    const m = walls(0, { groups: [{ color: 1, quads: new Array(12 * 180_000).fill(7) }] });
+    expect(checkWallsMessage(m)).toBe(m);
+  });
+
   it("takes shapes and colours, and nothing else", () => {
     const ok = walls(2);
     expect(checkWallsMessage(ok)).toBe(ok);

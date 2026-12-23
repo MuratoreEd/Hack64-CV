@@ -58,8 +58,9 @@ const MAX_LOST = 3;
 /** Pieces per list, the most first: what fits is what's used. */
 const BUDGETS = [1024, 256];
 const ALPHA = 0xa0;
-/** Pieces one message may hold. */
-const MAX_QUADS = 60000;
+/** Pieces one message may hold. Far above what a level gives (the largest
+ * seen: 180,000), and still well within what a WebSocket message may be. */
+export const MAX_QUADS = 1_000_000;
 
 // The block: node, tag, layout, then the two lists.
 const VERSION_AT = 0x1c;
@@ -107,20 +108,33 @@ export function nearestQuads(
   pos: readonly number[],
   budget: number,
 ): [quad: number[], color: number][] {
-  const all: { d: number; quad: number[]; color: number }[] = [];
-  for (const { color, quads } of m.groups) {
-    for (let i = 0; i < quads.length; i += 12) {
-      const quad = quads.slice(i, i + 12);
+  // Runs again and again as Mario walks, over every piece of the level (well
+  // over 100,000 in some): only the pieces that are picked get copied.
+  const total = m.groups.reduce((n, g) => n + g.quads.length / 12, 0);
+  const dist = new Float64Array(total);
+  let n = 0;
+  for (const { quads: q } of m.groups) {
+    for (let i = 0; i < q.length; i += 12) {
       let d = 0;
-      for (let k = 0; k < 3; k++) {
-        const v = [quad[k], quad[k + 3], quad[k + 6], quad[k + 9]];
-        d += Math.max(Math.min(...v) - pos[k], 0, pos[k] - Math.max(...v)) ** 2;
+      for (let k = i; k < i + 3; k++) {
+        const [a, b, c, e] = [q[k], q[k + 3], q[k + 6], q[k + 9]];
+        const p = pos[k - i];
+        d += Math.max(Math.min(a, b, c, e) - p, 0, p - Math.max(a, b, c, e)) ** 2;
       }
-      all.push({ d, quad, color });
+      dist[n++] = d;
     }
   }
-  if (all.length > budget) all.sort((a, b) => a.d - b.d);
-  return all.slice(0, budget).map((q) => [q.quad, q.color]);
+  const limit = total > budget ? dist.slice().sort()[budget - 1] : Infinity;
+  const near: { d: number; quad: number[]; color: number }[] = [];
+  n = 0;
+  for (const { color, quads } of m.groups) {
+    for (let i = 0; i < quads.length; i += 12) {
+      const d = dist[n++];
+      if (d <= limit) near.push({ d, quad: quads.slice(i, i + 12), color });
+    }
+  }
+  if (total > budget) near.sort((a, b) => a.d - b.d);
+  return near.slice(0, budget).map((q) => [q.quad, q.color]);
 }
 
 /** A display list of these pieces with its vertices, for address `at`. */
