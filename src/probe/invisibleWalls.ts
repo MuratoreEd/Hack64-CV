@@ -47,7 +47,14 @@
 //     one kind. When Mario doesn't fit between floor and ceiling the pocket
 //     UNDER the ceiling is blocked too and the region reaches the floor.
 //   - "out-of-bounds": floor == NULL in a narrow crack (branch 1); wide voids
-//     are level boundaries (intentional) and are skipped
+//     are level boundaries (intentional) and are skipped. At ground level a
+//     wall beside the crack often pushes Mario right across it, but only as
+//     high as the wall goes: over a fence nothing does (see checkCrackAbove)
+//
+// Under vanilla floor selection a floor can also hide a HIGHER one (floor
+// overlap): stepping from the higher floor into the hidden part of it lands on
+// the low one, under whatever ceiling is there. The low floor's edges are
+// marched from outside for that, from the height of the floors it hides.
 //
 // Each segment carries the full blocked vertical interval [yLow, yHigh],
 // truncated by the surfaces that bound it (or capped just above the level's
@@ -117,6 +124,12 @@ export interface InvisibleWallSegment {
    * triangle list (x, y, z per corner, collision units), for drawing the
    * strip on the wall rather than the cells in front of it. */
   leakStrip?: number[];
+  /** leaky-wall only: how far off the wall, and which way, the strip clears
+   * everything the face is made of (x, y, z, collision units). It lies IN the
+   * wall, so drawn as it is the two would flicker: the viewer keeps it there
+   * and only compares depths as if it were lifted (stripMaterial), the game
+   * draws it lifted. */
+  leakLift?: [number, number, number];
 }
 
 export interface ProbeOptions {
@@ -225,12 +238,12 @@ export const inRegion = (r: ProbeRegion, x: number, z: number): boolean =>
  * air: 50 and 50, scaled), the walls a push finds reach one more radius past
  * the point (a 45° wall's projected test reaches ~1.42r: covered by the
  * slack), plus the probe's own short offsets (candidate cells ≤ 3 from the
- * edge, the crack test's 6). A region grown by this around some objects
+ * edge, the crack test's MAX_CRACK). A region grown by this around some objects
  * holds every cell they can change, and level geometry within it of a
  * region is all a regional run needs.
  */
 export function probeReach(wallRadius: number): number {
-  return 3 * wallRadius + 16;
+  return 3 * wallRadius + 10 + MAX_CRACK;
 }
 
 /** One region per object (owner) — its surfaces' XZ extent grown by
@@ -615,6 +628,25 @@ export function combineShards(
 const now = (): number =>
   typeof performance !== "undefined" ? performance.now() : Date.now();
 
+/** Is floor `f` above floor `g` anywhere they overlap? Decided on the overlap
+ * of their footprints' boxes, where a difference of planes is greatest at a
+ * corner: may say yes where they only nearly do. */
+function higherSomewhere(f: Surface, g: Surface): boolean {
+  const [a, b] = [f.vertices, g.vertices];
+  const x0 = Math.max(Math.min(a[0][0], a[1][0], a[2][0]), Math.min(b[0][0], b[1][0], b[2][0])) - 3;
+  const x1 = Math.min(Math.max(a[0][0], a[1][0], a[2][0]), Math.max(b[0][0], b[1][0], b[2][0])) + 3;
+  const z0 = Math.max(Math.min(a[0][2], a[1][2], a[2][2]), Math.min(b[0][2], b[1][2], b[2][2])) - 3;
+  const z1 = Math.min(Math.max(a[0][2], a[1][2], a[2][2]), Math.max(b[0][2], b[1][2], b[2][2])) + 3;
+  // Neighbours in one slope share an edge and meet there: a hair isn't above.
+  const above = (x: number, z: number): boolean => planeHeight(f, x, z) - planeHeight(g, x, z) > 0.5;
+  return above(x0, z0) || above(x1, z0) || above(x0, z1) || above(x1, z1);
+}
+
+/** How wide a floorless gap may be and still count as a crack in the level,
+ * collision units. Measured on Castle Grounds: its cracks are up to 9 wide,
+ * the next gap is 29, and from there on they are voids. */
+const MAX_CRACK = 16;
+
 /** The air pass tests this far above the marched ceiling's top vertex. */
 const AIR_TEST_LIFT = 2;
 
@@ -744,6 +776,8 @@ export function findInvisibleWalls(
     x: 0, y: 0, z: 0, offsetY: 0, radius: 0,
     walls: [] as Surface[], numWalls: 0,
   };
+  /** The walls of the last push2 that was asked to note them. */
+  const pushedBy: Surface[] = [];
 
   /** Walkable-side floor height at column (x, z) found from y, or NaN when
    * Mario can't exist standing there. */
@@ -754,10 +788,71 @@ export function findInvisibleWalls(
     return wCeil.height - wFloor.height > marioHeight ? wFloor.height : NaN;
   };
 
+  /** A column with no floor, met from direction (dirX, dirZ) at height `py`:
+   * the wall it makes, or null when it is a void rather than a crack: if the
+   * floor doesn't come back within MAX_CRACK, this is the level boundary / a
+   * real pit edge, which the player reads as intentional. */
+  const crackAt = (
+    py: number, tx: number, tz: number, dirX: number, dirZ: number,
+  ): StepBlock | null => {
+    for (let ext = 2; ext <= MAX_CRACK; ext += 2) {
+      partition.findFloorInto(
+        Math.round(tx + dirX * ext), col(py), Math.round(tz + dirZ * ext), tFloor,
+      );
+      if (!tFloor.surface) continue;
+      // The crack blocks from the approach height up to the first surface
+      // over its column (a floor resets find_floor; a ceiling starts an
+      // exposed-ceiling region instead), else it is open to the sky.
+      let yHigh = floorAbove(tx, tz, py);
+      partition.findCeilInto(tx, py + 1, tz, tCeil);
+      if (tCeil.surface && tCeil.height > py && tCeil.height < yHigh) yHigh = tCeil.height;
+      return { kind: "out-of-bounds", yLow: py, yHigh, blockerAddr: 0 };
+    }
+    return null;
+  };
+
+  /**
+   * A crack the ground step doesn't meet, because a wall beside it pushes
+   * Mario over (or back from) it: does he meet it in the air, above the wall?
+   * Verified on Castle Grounds (level 16, world (-4690, 813, -3274)): the
+   * fence stands on the path's rim, a crack of 3 to 9 units runs behind it,
+   * and whoever jumps the fence hits a wall up to the sky.
+   */
+  const checkCrackAbove = (
+    floorH: number, wx: number, wz: number, tx: number, tz: number, dirX: number, dirZ: number,
+  ): StepBlock | null => {
+    if (col(wallData.x) === tx && col(wallData.z) === tz) return null; // not pushed: checkStep saw it
+    partition.findFloorInto(tx, col(floorH), tz, tFloor);
+    if (tFloor.surface) return null;
+    let y = floorH;
+    for (let i = 0; i < 8 && y < skyCap; i++) {
+      push2(tx, y, tz, airUpperOffset, wallRadius, airLowerOffset, wallRadius, true);
+      const ax = col(wallData.x);
+      const az = col(wallData.z);
+      partition.findFloorInto(ax, col(y), az, tFloor);
+      if (!tFloor.surface) {
+        // From the approach side, in the air: that has to be free as well.
+        partition.findFloorInto(wx, col(y), wz, wFloor);
+        if (!wFloor.surface) return null;
+        partition.findCeilInto(wx, wFloor.height + 80, wz, wCeil);
+        if (wCeil.surface && y + marioHeight > wCeil.height) return null;
+        return crackAt(y, ax, az, dirX, dirZ);
+      }
+      // Up to where the lower check clears the walls that pushed.
+      let top = -Infinity;
+      for (const w of pushedBy) if (w.upperY > top) top = w.upperY;
+      const next = top - airLowerOffset + 1;
+      if (!(next > y)) return null;
+      y = next;
+    }
+    return null;
+  };
+
   /** Apply two wall pushes in order at (x, y, z); wallData holds the result. */
   const push2 = (
     x: number, y: number, z: number,
     off1: number, rad1: number, off2: number, rad2: number,
+    note = false,
   ): void => {
     wallData.x = x;
     wallData.y = y;
@@ -767,11 +862,16 @@ export function findInvisibleWalls(
     wallData.walls.length = 0;
     wallData.numWalls = 0;
     partition.findWallCollisionsInto(wallData);
+    if (note) {
+      pushedBy.length = 0;
+      pushedBy.push(...wallData.walls);
+    }
     wallData.offsetY = off2;
     wallData.radius = rad2;
     wallData.walls.length = 0;
     wallData.numWalls = 0;
     partition.findWallCollisionsInto(wallData);
+    if (note) pushedBy.push(...wallData.walls);
   };
 
   /**
@@ -980,29 +1080,8 @@ export function findInvisibleWalls(
     const qy = col(py);
     partition.findFloorInto(tx, qy, tz, tFloor);
     if (!tFloor.surface) {
-      // Branch 1: floor NULL. Only a narrow crack counts — if the floor never
-      // comes back a few units further, this is the level boundary / a real
-      // pit edge, which the player reads as intentional.
-      for (let ext = 2; ext <= 6; ext += 2) {
-        partition.findFloorInto(
-          Math.round(tx + dirX * ext),
-          qy,
-          Math.round(tz + dirZ * ext),
-          tFloor,
-        );
-        if (tFloor.surface) {
-          // The crack blocks from the approach floor up to the first surface
-          // over its column (a floor resets find_floor; a ceiling starts an
-          // exposed-ceiling region instead), else it is open to the sky.
-          let yHigh = floorAbove(tx, tz, py);
-          partition.findCeilInto(tx, py + 1, tz, tCeil);
-          if (tCeil.surface && tCeil.height > py && tCeil.height < yHigh) {
-            yHigh = tCeil.height;
-          }
-          return { kind: "out-of-bounds", yLow: py, yHigh, blockerAddr: 0 };
-        }
-      }
-      return null;
+      // Branch 1: floor NULL.
+      return crackAt(py, tx, tz, dirX, dirZ);
     }
     const floorH = tFloor.height;
     partition.findCeilInto(tx, floorH + 80, tz, tCeil);
@@ -1113,7 +1192,9 @@ export function findInvisibleWalls(
    * March one triangle edge (a→b, third vertex c marking the footprint's
    * inside). `walkSide` says which side of the edge is the walkable approach:
    * "out" for ceiling edges (outside the leaky footprint), "in" for floor
-   * edges (standing on the floor, stepping off it).
+   * edges (standing on the floor, stepping off it). With `hides`, a floor's
+   * edges are approached from outside instead, standing on the higher floors
+   * it hides from find_floor (see hiddenBy).
    */
   const marchEdge = (
     surf: Surface,
@@ -1122,6 +1203,7 @@ export function findInvisibleWalls(
     c: readonly number[],
     walkSide: "in" | "out",
     regs: readonly ProbeRegion[] | null,
+    hides: readonly Surface[] | null = null,
   ): void => {
     const inRegs = (x: number, z: number): boolean => {
       for (let r = 0; r < regs!.length; r++) if (inRegion(regs![r], x, z)) return true;
@@ -1137,7 +1219,7 @@ export function findInvisibleWalls(
     // Steepness gate (see checkAirStep): roofs are skipped outright, so the
     // air queries never run for the overwhelming majority of ceiling edges.
     const airStepEdge =
-      airPass && walkSide === "out" && surf.normal.y > airMaxNormalY;
+      airPass && walkSide === "out" && !hides && surf.normal.y > airMaxNormalY;
 
     // Unit perpendicular oriented toward the third vertex (footprint inside).
     let px = -dz / len;
@@ -1220,12 +1302,35 @@ export function findInvisibleWalls(
           ? Math.trunc(planeHeight(surf, wx, wz)) - 79
           : Math.trunc(planeHeight(surf, wx, wz)) + 1;
 
-      const floorH = walkableAt(wx, seedY, wz);
+      let floorH = hides ? NaN : walkableAt(wx, seedY, wz);
 
       let block: StepBlock | null = null;
       let bx = 0;
       let bz = 0;
-      if (!Number.isNaN(floorH)) {
+      if (hides) {
+        for (let f = 0; f < hides.length && !block; f++) {
+          const high = hides[f];
+          if (!coversXZ(high, wx, wz)) continue;
+          const h = walkableAt(wx, Math.trunc(planeHeight(high, wx, wz)) + 1, wz);
+          if (Number.isNaN(h) || wFloor.surface !== high) continue;
+          for (let t = 0; t < nTargets; t++) {
+            const tx = targetX[t];
+            const tz = targetZ[t];
+            // Only where he really falls through the high floor to this one.
+            if (planeHeight(surf, tx, tz) >= planeHeight(high, tx, tz) || !coversXZ(high, tx, tz)) continue;
+            const dx = tx - wx;
+            const dz = tz - wz;
+            const dLen = Math.max(1, Math.sqrt(dx * dx + dz * dz));
+            const b = checkStep(h, tx, tz, dx / dLen, dz / dLen);
+            if (b?.kind !== "exposed-ceiling" || tFloor.surface !== surf) continue;
+            block = b;
+            bx = tx;
+            bz = tz;
+            floorH = h;
+            break;
+          }
+        }
+      } else if (!Number.isNaN(floorH)) {
         for (let t = 0; t < nTargets; t++) {
           const tx = targetX[t];
           const tz = targetZ[t];
@@ -1238,6 +1343,19 @@ export function findInvisibleWalls(
             bz = tz;
             break;
           }
+        }
+        // Only once no candidate blocks on the ground: that wall is the one
+        // he walks into.
+        for (let t = 0; t < nTargets && !block && walkSide === "in"; t++) {
+          const tx = targetX[t];
+          const tz = targetZ[t];
+          const dx = tx - wx;
+          const dz = tz - wz;
+          const dLen = Math.max(1, Math.sqrt(dx * dx + dz * dz));
+          push2(tx, floorH, tz, groundLowerOffset, groundLowerRadius, wallOffset, wallRadius);
+          block = checkCrackAbove(floorH, wx, wz, tx, tz, dx / dLen, dz / dLen);
+          bx = tx;
+          bz = tz;
         }
         if (
           block && frameWalls &&
@@ -1334,6 +1452,39 @@ export function findInvisibleWalls(
     flush();
   };
 
+  // Floors in the order find_floor's cells keep them: by first vertex, highest
+  // first. Only vanilla's first-hit rule lets one hide another.
+  const allFloors = shadowAware
+    ? world.filter((s) => s.kind === SurfaceKind.Floor && s.type !== SURFACE_CAMERA_BOUNDARY && s.type !== SURFACE_INTANGIBLE)
+    : [];
+  // Their first vertex's y, top and footprint: every floor is held against
+  // every other, tens of millions of times in a large level.
+  const floorBox = new Float64Array(allFloors.length * 6);
+  allFloors.forEach(({ vertices: v, upperY }, i) => {
+    const [xs, zs] = [v.map((q) => q[0]), v.map((q) => q[2])];
+    floorBox.set(
+      [v[0][1], upperY, Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)], i * 6,
+    );
+  });
+  /** The floors that `surf`, though lower somewhere, comes before. */
+  const hiddenBy = (surf: Surface): Surface[] => {
+    const v = surf.vertices;
+    const y0 = v[0][1];
+    const low = surf.lowerY;
+    const x0 = Math.min(v[0][0], v[1][0], v[2][0]);
+    const x1 = Math.max(v[0][0], v[1][0], v[2][0]);
+    const z0 = Math.min(v[0][2], v[1][2], v[2][2]);
+    const z1 = Math.max(v[0][2], v[1][2], v[2][2]);
+    const b = floorBox;
+    const out: Surface[] = [];
+    for (let i = 0, k = 0; i < allFloors.length; i++, k += 6) {
+      if (b[k] > y0 || b[k + 1] <= low || b[k + 2] > x1 || b[k + 3] < x0 || b[k + 4] > z1 || b[k + 5] < z0) continue;
+      const f = allFloors[i];
+      if (f !== surf && higherSomewhere(f, surf)) out.push(f);
+    }
+    return out;
+  };
+
   const shard = opts.shard;
   // Sharded runs: where each raw segment's source surface sits in the static
   // list, so combineShards can restore the unsharded emission order.
@@ -1392,6 +1543,15 @@ export function findInvisibleWalls(
         walkSide,
         regs,
       );
+    }
+    const hides = walkSide === "in" && shadowAware ? hiddenBy(surf) : [];
+    if (hides.length > 0) {
+      for (let e = 0; e < 3; e++) {
+        marchEdge(
+          surf, surf.vertices[e], surf.vertices[(e + 1) % 3], surf.vertices[(e + 2) % 3],
+          "out", regs, hides,
+        );
+      }
     }
     if (segmentOrder) {
       while (segmentOrder.length < segments.length) segmentOrder.push(si);

@@ -60,6 +60,9 @@ describe("segmentQuads", () => {
     const strip = [0, 0, 0, 1, 0, 0, 1, 5, 0, 0, 0, 0, 1, 5, 0, 0, 5, 0];
     const s = run(line(3, (i) => [i, 9, 0, 5]), { kind: "leaky-wall", leakStrip: strip });
     expect(segmentQuads(s, 4)).toEqual([[0, 0, 0, 4, 0, 0, 4, 20, 0, 4, 20, 0], [0, 0, 0, 4, 20, 0, 0, 20, 0, 0, 20, 0]]);
+    // The game can't draw it in the wall's own plane: there it stands off it.
+    const lifted = segmentQuads({ ...s, leakLift: [0, 0, 3] }, 4);
+    expect(lifted.flat().filter((_, i) => i % 3 === 2).every((z) => z === 12)).toBe(true);
   });
 });
 

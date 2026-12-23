@@ -4,7 +4,7 @@ Versions follow [semver](https://semver.org/). The version lives in
 `src/version.ts`; `src/version.test.ts` fails if this file, `package.json` or
 `bridge/package.json` disagree with it.
 
-## 1.7.0 — unreleased
+## 1.7.0 — 2026-12-22
 
 ### Added
 
@@ -20,6 +20,22 @@ Versions follow [semver](https://semver.org/). The version lives in
   - It writes Mario's position, speed, action and the camera's place to the
     game's memory, only when he's put down. The ROM isn't touched; a star
     collected afterwards is saved by the game as always.
+
+### Changed
+
+- **Leaky wall edges** lie flat on their wall instead of floating in front of
+  it, and are one even colour where they overlap.
+
+### Fixed
+
+- Two kinds of invisible wall were missing:
+  - **Cracks behind a fence or a low wall**, like the ones along the moat in
+    Castle Grounds. On the ground the fence pushes Mario across the crack, but
+    jumping over it he hits a wall up to the sky. Cracks up to 16 units wide
+    count now, instead of 6.
+  - **Floors hidden by a lower one.** Where the game finds the lower of two
+    overlapping floors first, Mario standing on the higher one is stopped at
+    the lower one's edge if there's a ceiling between them.
 
 ## 1.6.0 — 2026-12-22
 

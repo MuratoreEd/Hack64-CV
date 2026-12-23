@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "appVersion": "1.5.0",
+  "capturedAt": "2026-12-23T02:31:17.866Z",
+  "level": 16,
+  "area": 1,
+  "worldScale": 1,
+  "worldScaleVerified": true,
+  "profile": {
+    "wallThreshold": 0.01,
+    "select": "first",
+    "walls": "vanilla",
+    "known": true
+  },
+  "marioWorldPos": {
+    "x": -4690.0048828125,
+    "y": 812.7752685546875,
+    "z": -3273.673095703125
+  },
+  "label": "wall",
+  "note": "There is (according to myself an pannenkoek) an out of bounds invisible wall that is not marked currently. There are also many otheres along this edge.",
+  "poolFile": "L16-A1-206d0356.json"
+}

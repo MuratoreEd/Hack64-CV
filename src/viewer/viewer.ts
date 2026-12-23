@@ -226,6 +226,7 @@ export class Viewer {
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
+      stencil: true, // overlapping leaky strips: see stripMaterial
       powerPreference: "high-performance",
     });
     this.renderer.setSize(w, h);
@@ -819,6 +820,8 @@ export class Viewer {
       // and the triangle each item starts at, so a raycast face maps
       // straight back to it — a segment contributes many boxes.
       const chunks: number[][] = [];
+      const strips = this.leakyFlat && kind === "leaky-wall";
+      const lifts: number[] = [];
       const boxSegs: InvisibleWallSegment[] = [];
       const boxes: (AnomalyBox | null)[] = [];
       const starts: number[] = [];
@@ -831,6 +834,10 @@ export class Viewer {
           boxSegs.push(s);
         }
         total += q.length;
+        if (strips) {
+          const [x, y, z] = (s.leakStrip?.length && s.leakLift) || [0, 0, 0];
+          for (let i = 0; i < q.length; i += 3) lifts.push(x, y, this.zFlip ? -z : z);
+        }
       }
       const positions = new Float32Array(total);
       let p = 0;
@@ -845,8 +852,11 @@ export class Viewer {
         depthWrite: false,
         fog: false, // overlays must stay legible with game fog on
       });
-      // Strips lie on the wall: pull them toward the camera so they win
-      // against the collision mesh drawn in the same plane.
+      if (strips) {
+        geo.setAttribute("lift", new THREE.BufferAttribute(new Float32Array(lifts), 3));
+        stripMaterial(mat);
+      }
+      // A box can stand right against a surface: let it win there.
       mat.polygonOffset = true;
       mat.polygonOffsetFactor = -2;
       mat.polygonOffsetUnits = -4;
@@ -1545,6 +1555,42 @@ void main() {`,
   // One program for every badge, whatever its kind.
   m.customProgramCacheKey = () => "xray-sprite";
   return m;
+}
+
+/** Paint leaky strips flush on their walls. They lie in the wall's own plane,
+ * where two surfaces flicker, so each is compared with the level as if it
+ * stood `lift` (an attribute: which way, how far) off the wall, while it's
+ * drawn right on it. Moving it for real made it float beside the wall.
+ *
+ * With h the eye's distance from the wall's plane, the line of sight through
+ * a point of it meets the lifted plane at (h - lift) / h of the way. A clip z
+ * of a·z + b then becomes a·z + b·h / (h - lift): the same amount more all
+ * over the plane, so it is exact at any angle and distance. From behind, h is
+ * negative and the strip falls back behind the wall, which hides it.
+ *
+ * The strips of one face's triangles overlap: the stencil lets each pixel be
+ * painted once, or they'd show brighter there. */
+function stripMaterial(m: THREE.MeshBasicMaterial): void {
+  m.stencilWrite = true;
+  m.stencilRef = 1;
+  m.stencilFunc = THREE.NotEqualStencilFunc;
+  m.stencilZPass = THREE.ReplaceStencilOp;
+  m.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("void main() {", "attribute vec3 lift;\nvoid main() {")
+      .replace(
+        "#include <project_vertex>",
+        `#include <project_vertex>
+	vec3 liftV = (modelViewMatrix * vec4(lift, 0.0)).xyz;
+	float liftBy = length(liftV);
+	if (liftBy > 0.0) {
+		float h = -dot(liftV / liftBy, mvPosition.xyz);
+		float rest = h > 0.0 ? max(h - liftBy, 0.5 * liftBy) : h - liftBy;
+		gl_Position.z += projectionMatrix[3][2] * liftBy / rest;
+	}`,
+      );
+  };
+  m.customProgramCacheKey = () => "leaky-strip";
 }
 
 const FLY_KEYS = new Set([
